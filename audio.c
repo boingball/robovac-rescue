@@ -438,7 +438,7 @@ static void FreeRoundStartSamples(void)
  * two small chip-RAM buffers. Paula itself tells us when a block has finished
  * through INTREQR, so no guessed 50 Hz chunk timer is involved and AUDxLEN
  * never has to describe more than one legal DMA block. */
-static BOOL LoadMenuMusicStream(void)
+static BOOL LoadMenuMusicFrom(CONST_STRPTR path)
 {
     BPTR fh;
     UBYTE header[12];
@@ -463,9 +463,9 @@ static BOOL LoadMenuMusicStream(void)
     menuMusicNextOffsetBytes = 0;
     menuMusicCurrentBuf = 0;
 
-    fh = Open((STRPTR)MENU_MUSIC_SAMPLE_PATH, MODE_OLDFILE);
+    fh = Open((STRPTR)path, MODE_OLDFILE);
     if (!fh) {
-        printf("Optional %s not loaded; menu music disabled\n", MENU_MUSIC_SAMPLE_PATH);
+        printf("Optional %s not loaded; menu music disabled\n", path);
         return FALSE;
     }
 
@@ -473,7 +473,7 @@ static BOOL LoadMenuMusicStream(void)
     if (fileSize < 20 || Read(fh, header, 12) != 12 ||
         memcmp(header, "FORM", 4) != 0 || memcmp(header + 8, "8SVX", 4) != 0) {
         Close(fh);
-        printf("%s is not an IFF 8SVX sample\n", MENU_MUSIC_SAMPLE_PATH);
+        printf("%s is not an IFF 8SVX sample\n", path);
         return FALSE;
     }
 
@@ -508,7 +508,7 @@ static BOOL LoadMenuMusicStream(void)
 
     if (!haveVHDR || !haveBODY || bodySize <= 1 || sampleRate == 0 || compression != 0) {
         Close(fh);
-        printf("%s is not a playable uncompressed 8SVX sample\n", MENU_MUSIC_SAMPLE_PATH);
+        printf("%s is not a playable uncompressed 8SVX sample\n", path);
         return FALSE;
     }
 
@@ -523,7 +523,7 @@ static BOOL LoadMenuMusicStream(void)
     if (!menuMusicChunkBuf[0] || !menuMusicChunkBuf[1]) {
         Close(fh);
         FreeMenuMusicSample();
-        printf("Could not allocate chip RAM buffers for %s\n", MENU_MUSIC_SAMPLE_PATH);
+        printf("Could not allocate chip RAM buffers for %s\n", path);
         return FALSE;
     }
 
@@ -537,7 +537,7 @@ static BOOL LoadMenuMusicStream(void)
     if (!data) {
         Close(fh);
         FreeMenuMusicSample();
-        printf("Could not allocate source RAM for %s\n", MENU_MUSIC_SAMPLE_PATH);
+        printf("Could not allocate source RAM for %s\n", path);
         return FALSE;
     }
     menuMusicSample.data = data;
@@ -546,7 +546,7 @@ static BOOL LoadMenuMusicStream(void)
     if (Seek(fh, bodyStart, OFFSET_BEGINNING) == -1) {
         Close(fh);
         FreeMenuMusicSample();
-        printf("Could not read %s\n", MENU_MUSIC_SAMPLE_PATH);
+        printf("Could not read %s\n", path);
         return FALSE;
     }
 
@@ -561,7 +561,7 @@ static BOOL LoadMenuMusicStream(void)
 
     if (got < 2UL) {
         FreeMenuMusicSample();
-        printf("Could not read %s\n", MENU_MUSIC_SAMPLE_PATH);
+        printf("Could not read %s\n", path);
         return FALSE;
     }
 
@@ -576,6 +576,18 @@ static BOOL LoadMenuMusicStream(void)
     if (menuMusicSample.volume == 0) menuMusicSample.volume = 64;
     menuMusicSample.loaded = TRUE;
     return TRUE;
+}
+
+/* The full menu tune needs about 800 KB; a 1 MB A500 can't spare it, and the
+ * floppy has no room for it. The short tune (about 320 KB) stands in then,
+ * and its half-rate copy (about 156 KB, tools/make_low_menu.py) after it. */
+static BOOL LoadMenuMusicStream(void)
+{
+    if (LoadMenuMusicFrom(MENU_MUSIC_SAMPLE_PATH)) return TRUE;
+    printf("Trying the short menu tune instead\n");
+    if (LoadMenuMusicFrom(MENU_MUSIC_SHORT_SAMPLE_PATH)) return TRUE;
+    printf("Trying the half-rate menu tune instead\n");
+    return LoadMenuMusicFrom(MENU_MUSIC_LOW_SAMPLE_PATH);
 }
 
 

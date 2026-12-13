@@ -954,36 +954,33 @@ static void DrawTileIntoCache(UBYTE tileType)
 
 static BOOL LoadTileSheetIntoCache(void)
 {
-    Object *dto;
+    Picture *dto;
     struct BitMapHeader *bmhd = NULL;
     struct BitMap *srcBM = NULL;
     ULONG *cRegs = NULL;
     ULONG numColors = 0;
     WORD i;
 
-    dto = NewDTObject("PROGDIR:tiles/world-tile.iff",
-                      DTA_GroupID, GID_PICTURE,
-                      PDTA_Remap, FALSE,
-                      TAG_DONE);
+    dto = LoadPicture("PROGDIR:tiles/world-tile.iff");
     if (!dto) {
         return FALSE;
     }
 
-    if (!DoDTMethod(dto, NULL, NULL, DTM_PROCLAYOUT, 0L, TRUE)) {
-        DisposeDTObject(dto);
+    if (!((dto) != NULL)) {
+        FreePicture(dto);
         return FALSE;
     }
 
-    if (!GetDTAttrs(dto,
+    if (!PictureAttrs(dto,
                     PDTA_BitMapHeader, (ULONG)&bmhd,
                     PDTA_DestBitMap, (ULONG)&srcBM,
                     TAG_DONE) || !bmhd || !srcBM) {
-        DisposeDTObject(dto);
+        FreePicture(dto);
         return FALSE;
     }
 
     if (bmhd->bmh_Width < (TILE_SIZE * TILE_COUNT) || bmhd->bmh_Height < TILE_SIZE) {
-        DisposeDTObject(dto);
+        FreePicture(dto);
         return FALSE;
     }
 
@@ -994,7 +991,7 @@ static BOOL LoadTileSheetIntoCache(void)
                   0xC0, 0xFF, NULL);
     }
 
-    if (GetDTAttrs(dto,
+    if (PictureAttrs(dto,
                    PDTA_CRegs, (ULONG)&cRegs,
                    PDTA_NumColors, (ULONG)&numColors,
                    TAG_DONE) && cRegs && numColors) {
@@ -1006,7 +1003,7 @@ static BOOL LoadTileSheetIntoCache(void)
         }
     }
 
-    DisposeDTObject(dto);
+    FreePicture(dto);
     return TRUE;
 }
 
@@ -1290,6 +1287,11 @@ static void BuildRoomBuffer(void)
  * Robot BOB cache
  * ------------------------------------------------------------------------- */
 
+/* Chunky work buffers for the start-up builders (static: the icon's stack
+ * is 4 KB); big enough for a 32 x 32 frame. */
+static UBYTE chunkySrc[ROBOT_W * ROBOT_H];
+static UBYTE chunkyPens[32 * 32], chunkyKeep[32 * 32];
+
 static void CopyRobotPixel(struct RastPort *srcRP, struct RastPort *dstRP, struct RastPort *maskRP,
                            WORD srcX, WORD srcY, WORD dstX, WORD dstY)
 {
@@ -1316,6 +1318,27 @@ static void BlitRobotFrameRotated(struct RastPort *srcRP, struct RastPort *dstRP
 {
     WORD x, y;
 
+    if (BlockPlanar(srcRP->BitMap) && BlockPlanar(dstRP->BitMap) && BlockPlanar(maskRP->BitMap)) {
+        /* the same mapping on a chunky copy, written back in whole bytes */
+        ChunkyRead(srcRP->BitMap, srcBaseX, 0, ROBOT_W, ROBOT_H, chunkySrc);
+        for (y = 0; y < ROBOT_H; y++) {
+            for (x = 0; x < ROBOT_W; x++) {
+                WORD dx = x, dy = y, i;
+                UBYTE pen = chunkySrc[y * ROBOT_W + x];
+                if (rotation == 90) { dx = ROBOT_W - 1 - y; dy = x; }
+                else if (rotation == 180) { dx = ROBOT_W - 1 - x; dy = ROBOT_H - 1 - y; }
+                else if (rotation == 270) { dx = y; dy = ROBOT_H - 1 - x; }
+                i = dy * ROBOT_W + dx;
+                if (!pen) { chunkyKeep[i] = 0; continue; }
+                if (pen > 15) pen = 15;
+                chunkyPens[i] = (UBYTE)(pen + 16);
+                chunkyKeep[i] = 1;
+            }
+        }
+        ChunkyWriteMasked(dstRP->BitMap, maskRP->BitMap, dstBaseX, 0, ROBOT_W, ROBOT_H, chunkyPens, chunkyKeep);
+        return;
+    }
+
     for (y = 0; y < ROBOT_H; y++) {
         for (x = 0; x < ROBOT_W; x++) {
             WORD dx = x;
@@ -1340,7 +1363,7 @@ static void BlitRobotFrameRotated(struct RastPort *srcRP, struct RastPort *dstRP
 }
 
 
-static void BlitRobotVariant(Object *dto, struct RastPort *dstRP, struct RastPort *maskRP,
+static void BlitRobotVariant(Picture *dto, struct RastPort *dstRP, struct RastPort *maskRP,
                              WORD variantIndex, WORD baseRotation)
 {
     struct BitMapHeader *bmhd = NULL;
@@ -1350,10 +1373,10 @@ static void BlitRobotVariant(Object *dto, struct RastPort *dstRP, struct RastPor
     LONG layoutResult;
 
     if (!dto) return;
-    layoutResult = DoDTMethod(dto, NULL, NULL, DTM_PROCLAYOUT, 0L, TRUE);
+    layoutResult = ((dto) != NULL);
     if (layoutResult == 0) return;
 
-    GetDTAttrs(dto,
+    PictureAttrs(dto,
                PDTA_BitMapHeader, (ULONG)&bmhd,
                PDTA_BitMap, (ULONG)&srcBM,
                TAG_DONE);
@@ -1892,37 +1915,34 @@ static void DrawIntroTitleBobEffect(WORD dstX, WORD dstY, WORD effectTick)
 
 static BOOL LoadIntroTitleImage(void)
 {
-    Object *dto;
+    Picture *dto;
     struct BitMapHeader *bmhd = NULL;
     struct BitMap *srcBM = NULL;
     ULONG *cRegs = NULL;
     ULONG numColors = 0;
 
-    dto = NewDTObject("PROGDIR:tiles/robovac-title.iff",
-                      DTA_GroupID, GID_PICTURE,
-                      PDTA_Remap, FALSE,
-                      TAG_DONE);
+    dto = LoadPicture("PROGDIR:tiles/robovac-title.iff");
     if (!dto) return FALSE;
 
-    if (!DoDTMethod(dto, NULL, NULL, DTM_PROCLAYOUT, 0L, TRUE)) {
-        DisposeDTObject(dto);
+    if (!((dto) != NULL)) {
+        FreePicture(dto);
         return FALSE;
     }
 
-    if (!GetDTAttrs(dto,
+    if (!PictureAttrs(dto,
                     PDTA_BitMapHeader, (ULONG)&bmhd,
                     PDTA_BitMap, (ULONG)&srcBM,
                     PDTA_CRegs, (ULONG)&cRegs,
                     PDTA_NumColors, (ULONG)&numColors,
                     TAG_DONE) || !bmhd || !srcBM) {
-        DisposeDTObject(dto);
+        FreePicture(dto);
         return FALSE;
     }
 
     introTitleW = bmhd->bmh_Width;
     introTitleH = bmhd->bmh_Height;
     if (introTitleW <= 0 || introTitleH <= 0 || introTitleW > SCREEN_W || introTitleH > SCREEN_H) {
-        DisposeDTObject(dto);
+        FreePicture(dto);
         introTitleW = 0;
         introTitleH = 0;
         return FALSE;
@@ -1931,7 +1951,7 @@ static BOOL LoadIntroTitleImage(void)
     introTitleBM = AllocBitMap(introTitleW, introTitleH, DEPTH,
                                BMF_CLEAR | BMF_DISPLAYABLE, scr->RastPort.BitMap);
     if (!introTitleBM) {
-        DisposeDTObject(dto);
+        FreePicture(dto);
         introTitleW = 0;
         introTitleH = 0;
         return FALSE;
@@ -1947,7 +1967,7 @@ static BOOL LoadIntroTitleImage(void)
 
     CaptureIntroPalette(cRegs, numColors);
 
-    DisposeDTObject(dto);
+    FreePicture(dto);
     return TRUE;
 }
 
@@ -1966,14 +1986,14 @@ static void FreeIntroTitleImage(void)
 
 static BOOL LoadRobotSheetIntoCache(void)
 {
-    Object *dto = NULL;
-    Object *dto2 = NULL;
-    Object *dto3 = NULL;
-    Object *dto4 = NULL;
-    Object *dto5 = NULL;
-    Object *dto6 = NULL;
-    Object *dto7 = NULL;
-    Object *boltDto = NULL;
+    Picture *dto = NULL;
+    Picture *dto2 = NULL;
+    Picture *dto3 = NULL;
+    Picture *dto4 = NULL;
+    Picture *dto5 = NULL;
+    Picture *dto6 = NULL;
+    Picture *dto7 = NULL;
+    Picture *boltDto = NULL;
     struct BitMapHeader *bmhd = NULL;
     struct BitMapHeader *boltBmhd = NULL;
     struct BitMap *srcBM = NULL;
@@ -1988,48 +2008,27 @@ static BOOL LoadRobotSheetIntoCache(void)
     struct RastPort maskRP;
     WORD boltDstX;
 
-    dto = NewDTObject("PROGDIR:tiles/airobot1.iff",
-                      DTA_GroupID, GID_PICTURE,
-                      PDTA_Remap, FALSE,
-                      TAG_DONE);
-    dto2 = NewDTObject("PROGDIR:tiles/airobot2.iff",
-                       DTA_GroupID, GID_PICTURE,
-                       PDTA_Remap, FALSE,
-                       TAG_DONE);
-    dto3 = NewDTObject("PROGDIR:tiles/airobot3.iff",
-                       DTA_GroupID, GID_PICTURE,
-                       PDTA_Remap, FALSE,
-                       TAG_DONE);
-    dto4 = NewDTObject("PROGDIR:tiles/airobot4.iff",
-                       DTA_GroupID, GID_PICTURE,
-                       PDTA_Remap, FALSE,
-                       TAG_DONE);
-    dto5 = NewDTObject("PROGDIR:tiles/airobot5.iff",
-                       DTA_GroupID, GID_PICTURE,
-                       PDTA_Remap, FALSE,
-                       TAG_DONE);
-    dto6 = NewDTObject("PROGDIR:tiles/airobot6.iff",
-                       DTA_GroupID, GID_PICTURE,
-                       PDTA_Remap, FALSE,
-                       TAG_DONE);
-    dto7 = NewDTObject("PROGDIR:tiles/airobot7.iff",
-                       DTA_GroupID, GID_PICTURE,
-                       PDTA_Remap, FALSE,
-                       TAG_DONE);
+    dto = LoadPicture("PROGDIR:tiles/airobot1.iff");
+    dto2 = LoadPicture("PROGDIR:tiles/airobot2.iff");
+    dto3 = LoadPicture("PROGDIR:tiles/airobot3.iff");
+    dto4 = LoadPicture("PROGDIR:tiles/airobot4.iff");
+    dto5 = LoadPicture("PROGDIR:tiles/airobot5.iff");
+    dto6 = LoadPicture("PROGDIR:tiles/airobot6.iff");
+    dto7 = LoadPicture("PROGDIR:tiles/airobot7.iff");
     if (!dto || !dto2 || !dto3 || !dto4 || !dto5 || !dto6 || !dto7) {
         printf("LoadRobotSheetIntoCache: NewDTObject failed\n");
-        if (dto) DisposeDTObject(dto);
-        if (dto2) DisposeDTObject(dto2);
-        if (dto3) DisposeDTObject(dto3);
-        if (dto4) DisposeDTObject(dto4);
-        if (dto5) DisposeDTObject(dto5);
-        if (dto6) DisposeDTObject(dto6);
-        if (dto7) DisposeDTObject(dto7);
+        if (dto) FreePicture(dto);
+        if (dto2) FreePicture(dto2);
+        if (dto3) FreePicture(dto3);
+        if (dto4) FreePicture(dto4);
+        if (dto5) FreePicture(dto5);
+        if (dto6) FreePicture(dto6);
+        if (dto7) FreePicture(dto7);
         return FALSE;
     }
 
-    DoDTMethod(dto, NULL, NULL, DTM_PROCLAYOUT, 0L, TRUE);
-    GetDTAttrs(dto,
+    ((dto) != NULL);
+    PictureAttrs(dto,
                PDTA_BitMapHeader, (ULONG)&bmhd,
                PDTA_BitMap, (ULONG)&srcBM,
                PDTA_CRegs, (ULONG)&cRegs,
@@ -2037,13 +2036,13 @@ static BOOL LoadRobotSheetIntoCache(void)
                TAG_DONE);
 
     if (!bmhd || !srcBM || bmhd->bmh_Width < ROBOT_W || bmhd->bmh_Height < ROBOT_H) {
-        DisposeDTObject(dto);
-        DisposeDTObject(dto2);
-        DisposeDTObject(dto3);
-        DisposeDTObject(dto4);
-        DisposeDTObject(dto5);
-        DisposeDTObject(dto6);
-        DisposeDTObject(dto7);
+        FreePicture(dto);
+        FreePicture(dto2);
+        FreePicture(dto3);
+        FreePicture(dto4);
+        FreePicture(dto5);
+        FreePicture(dto6);
+        FreePicture(dto7);
         return FALSE;
     }
 
@@ -2071,14 +2070,11 @@ static BOOL LoadRobotSheetIntoCache(void)
     BlitRobotVariant(dto7, &dstRP, &maskRP, 6, 180);
     boltDstX = SPR_ENERGY_BOLT * ROBOT_W;
 
-    boltDto = NewDTObject("PROGDIR:tiles/robotvac-tiles.iff",
-                          DTA_GroupID, GID_PICTURE,
-                          PDTA_Remap, FALSE,
-                          TAG_DONE);
+    boltDto = LoadPicture("PROGDIR:tiles/robotvac-tiles.iff");
     if (boltDto) {
-        boltLayoutResult = DoDTMethod(boltDto, NULL, NULL, DTM_PROCLAYOUT, 0L, TRUE);
+        boltLayoutResult = ((boltDto) != NULL);
         if (boltLayoutResult != 0) {
-            GetDTAttrs(boltDto,
+            PictureAttrs(boltDto,
                        PDTA_BitMapHeader, (ULONG)&boltBmhd,
                        PDTA_BitMap, (ULONG)&boltSrcBM,
                        TAG_DONE);
@@ -2094,7 +2090,7 @@ static BOOL LoadRobotSheetIntoCache(void)
                 BlitRobotFrameRotated(&boltSrcRP, &dstRP, &maskRP, 7 * ROBOT_W, boltDstX, 0);
             }
         }
-        DisposeDTObject(boltDto);
+        FreePicture(boltDto);
     }
 
     if (cRegs && numCols > 0) {
@@ -2108,13 +2104,13 @@ static BOOL LoadRobotSheetIntoCache(void)
 
     LoadPaletteCMap("PROGDIR:tiles/robopal2.pal", 16, 16);
 
-    DisposeDTObject(dto);
-    DisposeDTObject(dto2);
-    DisposeDTObject(dto3);
-    DisposeDTObject(dto4);
-    DisposeDTObject(dto5);
-    DisposeDTObject(dto6);
-    DisposeDTObject(dto7);
+    FreePicture(dto);
+    FreePicture(dto2);
+    FreePicture(dto3);
+    FreePicture(dto4);
+    FreePicture(dto5);
+    FreePicture(dto6);
+    FreePicture(dto7);
     return TRUE;
 }
 
@@ -2253,6 +2249,23 @@ static BOOL BuildRobotScaledCache(void)
     robotScaledRP.BitMap = robotScaledCacheBM;
     InitRastPort(&maskRP);
     maskRP.BitMap = robotScaledMaskBM;
+
+    if (BlockPlanar(robotCacheBM) && BlockPlanar(robotScaledCacheBM) && BlockPlanar(robotScaledMaskBM)) {
+        for (frame = 0; frame < (SPR_STATE_COUNT * ROBOT_VARIANTS); frame++) {
+            ChunkyRead(robotCacheBM, frame * ROBOT_W, 0, ROBOT_W, ROBOT_H, chunkySrc);
+            for (y = 0; y < ROBOT_SCALE2_H; y++) {
+                for (x = 0; x < ROBOT_SCALE2_W; x++) {
+                    UBYTE pen = chunkySrc[(y >> 1) * ROBOT_W + (x >> 1)];
+                    WORD i = y * ROBOT_SCALE2_W + x;
+                    chunkyPens[i] = pen;
+                    chunkyKeep[i] = pen ? 1 : 0;
+                }
+            }
+            ChunkyWriteMasked(robotScaledCacheBM, robotScaledMaskBM, frame * ROBOT_SCALE2_W, 0,
+                              ROBOT_SCALE2_W, ROBOT_SCALE2_H, chunkyPens, chunkyKeep);
+        }
+        return TRUE;
+    }
 
     for (frame = 0; frame < (SPR_STATE_COUNT * ROBOT_VARIANTS); frame++) {
         WORD srcX = frame * ROBOT_W;
@@ -2404,6 +2417,7 @@ static void BuildTitleCarouselRotationFrame(struct RastPort *maskRP, WORD varian
     WORD px;
     WORD py;
 
+
     /*
      * Draw the cached spin with inverse mapping from each destination pixel back
      * to the nearest source pixel. The old forward mapping rotated source pixels
@@ -2434,6 +2448,57 @@ static void BuildTitleCarouselRotationFrame(struct RastPort *maskRP, WORD varian
 }
 
 
+/* The carousel's spin, built in chunky buffers: each frame's mapping from a
+ * destination pixel back to its source pixel is the same for all seven
+ * robots, so it is worked out once per frame (the divisions with it) and
+ * then each robot is a table lookup per pixel and a write in whole bytes. */
+static UWORD carouselMap[TITLE_ROT_W * TITLE_ROT_H];      /* 0xFFFF: outside */
+static UBYTE carouselSrc[ROBOT_VARIANTS][ROBOT_W * ROBOT_H];
+
+static void BuildTitleCarouselFast(void)
+{
+    static const WORD sinTable[TITLE_SPIN_STEPS] = {
+        0,12,24,36,45,53,59,63,64,63,59,53,45,36,24,12,
+        0,-12,-24,-36,-45,-53,-59,-63,-64,-63,-59,-53,-45,-36,-24,-12
+    };
+    static const WORD cosTable[TITLE_SPIN_STEPS] = {
+        64,63,59,53,45,36,24,12,0,-12,-24,-36,-45,-53,-59,-63,
+        -64,-63,-59,-53,-45,-36,-24,-12,0,12,24,36,45,53,59,63
+    };
+    WORD dstCentre = (TITLE_ROT_W - 1) / 2, srcCentre = ROBOT_W / 2;
+    WORD variant, frame, px, py, i;
+
+    for (variant = 0; variant < ROBOT_VARIANTS; variant++)
+        ChunkyRead(robotRP.BitMap, (variant * SPR_STATE_COUNT + SPR_READY) * ROBOT_W, 0,
+                   ROBOT_W, ROBOT_H, carouselSrc[variant]);
+
+    for (frame = 0; frame < titleCarouselFrameCount; frame++) {
+        WORD phase = (frame * TITLE_SPIN_STEPS) / titleCarouselFrameCount;
+        WORD sinv = sinTable[phase & (TITLE_SPIN_STEPS - 1)];
+        WORD cosv = cosTable[phase & (TITLE_SPIN_STEPS - 1)];
+        for (py = 0, i = 0; py < TITLE_ROT_H; py++) {
+            for (px = 0; px < TITLE_ROT_W; px++, i++) {
+                WORD rx = px - dstCentre, ry = py - dstCentre;
+                WORD sx = srcCentre + RoundedDiv(((rx * cosv) + (ry * sinv)) / 64, TITLE_ROBOT_SCALE);
+                WORD sy = srcCentre + RoundedDiv(((ry * cosv) - (rx * sinv)) / 64, TITLE_ROBOT_SCALE);
+                carouselMap[i] = (sx < 0 || sy < 0 || sx >= ROBOT_W || sy >= ROBOT_H) ?
+                                 0xFFFF : (UWORD)(sy * ROBOT_W + sx);
+            }
+        }
+        for (variant = 0; variant < ROBOT_VARIANTS; variant++) {
+            const UBYTE *src = carouselSrc[variant];
+            WORD dstBaseX = (variant * titleCarouselFrameCount + frame) * TITLE_ROT_W;
+            for (i = 0; i < TITLE_ROT_W * TITLE_ROT_H; i++) {
+                UBYTE pen = carouselMap[i] == 0xFFFF ? 0 : src[carouselMap[i]];
+                chunkyPens[i] = pen;
+                chunkyKeep[i] = pen ? 1 : 0;
+            }
+            ChunkyWriteMasked(titleCarouselRP.BitMap, titleCarouselMaskBM, dstBaseX, 0,
+                              TITLE_ROT_W, TITLE_ROT_H, chunkyPens, chunkyKeep);
+        }
+    }
+}
+
 static BOOL BuildTitleCarouselRotationCache(void)
 {
     struct RastPort maskRP;
@@ -2453,6 +2518,11 @@ static BOOL BuildTitleCarouselRotationCache(void)
 
     InitRastPort(&maskRP);
     maskRP.BitMap = titleCarouselMaskBM;
+
+    if (BlockPlanar(robotRP.BitMap) && BlockPlanar(titleCarouselRP.BitMap) && BlockPlanar(titleCarouselMaskBM)) {
+        BuildTitleCarouselFast();
+        return TRUE;
+    }
 
     for (variant = 0; variant < ROBOT_VARIANTS; variant++) {
         for (frame = 0; frame < titleCarouselFrameCount; frame++) {

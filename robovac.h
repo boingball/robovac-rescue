@@ -35,8 +35,9 @@
  *   to the compiler - see the Makefile.)
  *
  * Controls:
- *   Arrow keys / B or Space - move player 1 robot / fire bolts
- *   Z/X/C/S / V   - move player 2 robot / fire bolts
+ *   Arrow keys / B, Space, right Alt or right Shift - move player 1 robot / fire bolts
+ *   Z/X/C/S / V, left Alt, left Shift or Ctrl - move player 2 robot / fire bolts
+ *                 (D is down too in play, so Z+D and C+D give the low diagonals)
  *   Joysticks     - disabled until that joystick fire is pressed (J1/J2 shown)
  *                 Title menu also enables J1/J2 from fire so the carousel can be used
  *                 On-screen J1/P1 uses the physical joystick port: JOY1DAT + CIAA PRA bit 7
@@ -72,6 +73,16 @@
 
 #include <graphics/videocontrol.h>
 
+#include <graphics/modeid.h>
+
+#include <graphics/displayinfo.h>
+
+#include <workbench/startup.h>
+
+#include <workbench/workbench.h>
+
+#include <proto/icon.h>
+
 #include <proto/exec.h>
 
 #include <proto/intuition.h>
@@ -80,13 +91,14 @@
 
 #include <proto/dos.h>
 
-#include <proto/datatypes.h>
 
 
 
 #include <dos/dos.h>
 
 #include <datatypes/pictureclass.h>
+
+struct Picture;     /* ilbm.c: a loaded IFF picture */
 
 #include <datatypes/datatypes.h>
 
@@ -738,6 +750,16 @@ static const char __attribute__((used)) min_stack[] = "$STACK:65536";
 #define RAW_D       0x22
 
 #define RAW_G       0x24
+/* Shift, Ctrl and Alt sit outside the keyboard matrix, so no combination of
+ * held keys can block them (on an A1200 two keys in one matrix row are not
+ * sent at all: Z, X, C and V are one row, so P2 moving and firing could
+ * lose the shot). They fire too: the right-hand ones for player 1 (who
+ * steers with the arrows), the left-hand ones and Ctrl for player 2. */
+#define RAW_LSHIFT  0x60
+#define RAW_RSHIFT  0x61
+#define RAW_CTRL    0x63
+#define RAW_LALT    0x64
+#define RAW_RALT    0x65
 
 
 /* Attract/demo mode: idles on the title screen this long with no input
@@ -784,6 +806,8 @@ static const char __attribute__((used)) min_stack[] = "$STACK:65536";
 
 
 #define MENU_MUSIC_SAMPLE_PATH "PROGDIR:samples/RoboVacRescueMenu.8svx"
+#define MENU_MUSIC_SHORT_SAMPLE_PATH "PROGDIR:samples/RoboVacRescueMenuShort.8svx"
+#define MENU_MUSIC_LOW_SAMPLE_PATH "PROGDIR:samples/RoboVacRescueMenuLow.8svx"
 
 #define GET_READY_SAMPLE_PATH "PROGDIR:samples/getready.8svx"
 
@@ -826,7 +850,9 @@ static const char __attribute__((used)) min_stack[] = "$STACK:65536";
 #define BOLT_FIRE_AUDIO_CHANNEL 2
 #define GOAL_AUDIO_CHANNEL 2
 
-#define PAULA_CLOCK_HZ 3546895UL
+/* Paula's clock follows the machine's crystal: 3546895 Hz on PAL, 3579545
+ * Hz on NTSC (the E clock is a tenth of the CPU clock: 709379 / 715909 Hz). */
+#define PAULA_CLOCK_HZ (SysBase->ex_EClockFrequency > 712000UL ? 3579545UL : 3546895UL)
 
 #define ROUND_COUNTDOWN_SECONDS 3
 
@@ -2454,7 +2480,7 @@ static void CopyRobotPixel(struct RastPort *srcRP, struct RastPort *dstRP, struc
                            WORD srcX, WORD srcY, WORD dstX, WORD dstY);
 static void BlitRobotFrameRotated(struct RastPort *srcRP, struct RastPort *dstRP, struct RastPort *maskRP,
                                   WORD srcBaseX, WORD dstBaseX, WORD rotation);
-static void BlitRobotVariant(Object *dto, struct RastPort *dstRP, struct RastPort *maskRP,
+static void BlitRobotVariant(struct Picture *dto, struct RastPort *dstRP, struct RastPort *maskRP,
                              WORD variantIndex, WORD baseRotation);
 static BOOL ReadExact(BPTR file, void *buffer, LONG size);
 static BOOL SkipBytes(BPTR file, ULONG size);
@@ -2639,6 +2665,6 @@ static void PollJoysticks(void);
 static void PollWindowMessages(void);
 static void DrainWindowMessages(void);
 static BOOL OpenGameScreen(void);
-int main(void);
+int main(int argc, char **argv);
 
 #endif /* ROBOVAC_H */

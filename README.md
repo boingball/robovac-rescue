@@ -2,11 +2,29 @@
 
 RoboVac Rescue is an AmigaOS C top-down robot hoover game using a custom 320x256 screen, cached tile blits, masked robot BOBs, an offscreen render bitmap, a room bitmap, WaitTOF frame pacing, and smooth fixed-point movement.
 
+## Requirements and installing
+
+- **Any Amiga with Kickstart 2.04 or later**, 68000 and up, OCS, ECS or AGA. Nothing is needed from Workbench's `LIBS:`: the pictures are read by the game itself (no datatypes) and only ROM libraries are opened.
+- **Memory:** with 1 MB of chip RAM (A500+, A600, an A500 with a 1 MB Agnus, any A1200) everything plays, with the half-rate menu tune if there's no room for the full one. With 512 KB of chip RAM the game plays without sound.
+- **Floppy:** write `RoboVac-Rescue.adf` to a disk (or a Gotek) and boot it. It starts by itself. On a 68000 the robots' frames take about 30 seconds to build at start-up ("LOADING..." shows meanwhile).
+- **Hard disk:** unpack `RoboVac-Rescue.lha` anywhere and double-click `robovac`.
+- **NTSC Amigas:** the game is 320x256, a PAL screen. It asks for a PAL screen when the machine offers one (ECS or AGA with the PAL monitor driver); otherwise the bottom of the playfield is out of sight. On a 60 Hz screen the game keeps to PAL time, so it runs at the speed it was made for.
+- A printable controller guide is `RoboVac-Rescue-Controller-Guide.pdf` (from `docs/controller-guide.html`).
+
+## Options
+
+From the Shell, after the program's name (`robovac SPEED=HIGH BIGHEAD`), or as ToolTypes in the icon. The icon has them switched off, in brackets: remove the brackets in Workbench's Information window to use one.
+
+- `SPEED=LOW`, `SPEED=NORMAL` or `SPEED=HIGH`: the game speed to start with (`4` on the title screen still cycles it).
+- `BATTERY=EASY`, `BATTERY=NORMAL` or `BATTERY=HARD`: how long a charge lasts (as `E`, `S` and `H` on the title screen).
+- `BIGHEAD`: big hoovers from the start (`G` toggles it in play).
+
 ## Controls
 
 Several control schemes work at once; use whichever suits your setup.
 
-- **Keyboard** - Player 1 moves with the arrow keys and shoots with `B`; Player 2 moves with `Z` (left), `X` (down), `C` (right), `S` (up) and shoots with `V`.
+- **Keyboard** - Player 1 moves with the arrow keys and shoots with `B`, `Space`, right `Alt` or right `Shift`; Player 2 moves with `Z` (left), `X` or `D` (down), `C` (right), `S` (up) and shoots with `V`, left `Alt`, left `Shift` or `Ctrl`.
+- **Two players on one keyboard** - on an A1200's keyboard two keys in the same row of its key matrix aren't sent together at all (`Z`, `X`, `C` and `V` are one row), so moving left or right while pressing `V` can lose the shot. `Alt`, `Shift` and `Ctrl` are outside the matrix and are never blocked, so fire with those while moving; `D` is down in another row, for the low diagonals with `Z` and `C`.
 - **One-button joystick** - move and press fire. Because menus need a second action, one-button sticks confirm/start by *holding* fire for about two seconds.
 - **Two-button joystick** - the second button acts as the menu confirm/start button.
 - **CD32 controller** (either port, in its 2-button joystick-compatible mode) - the red button fires and, in the AI difficulty/rival menus, also selects the highlighted entry; the blue button confirms/starts menus. The pad's extra shoulder buttons and Play/Pause are not read; use `Q` to pause.
@@ -197,7 +215,7 @@ The startup/title screens look for an optional uncompressed 8SVX menu-music samp
 
 - `PROGDIR:samples/RoboVacRescueMenu.8svx`
 
-On startup the whole track is loaded into a single chip-RAM buffer and looped by Paula in hardware across channels 1 and 4 while the startup title image or main title menu is visible, playing until a match starts. The track can run several minutes, more than reliably fits in chip RAM alongside the game's other assets, so if allocating a buffer for the full track fails, loading backs off to progressively shorter prefixes of it (still starting from the beginning) until one fits, rather than not playing any music at all.
+On startup the whole track is loaded into memory (Fast RAM when there is some) and streamed to Paula through two small chip-RAM buffers across channels 1 and 4 while the startup title image or main title menu is visible, playing until a match starts. The game's own sounds are loaded first. If there is no room for the full track (about 800 KB), the game tries `PROGDIR:samples/RoboVacRescueMenuShort.8svx` (about 320 KB) and then `PROGDIR:samples/RoboVacRescueMenuLow.8svx`, the short track at half rate (about 156 KB, made by `tools/make_low_menu.py`), which is the one on the boot floppy.
 
 Round starts and gameplay also look for optional uncompressed 8SVX samples:
 
@@ -263,8 +281,16 @@ make
 The Makefile currently builds the equivalent of:
 
 ```bash
-m68k-amigaos-gcc -s -Os -o robovac robovac.c
+m68k-amigaos-gcc -s -Os -mcrt=nix20 -o robovac robovac.c
 ```
+
+`-mcrt=nix20` (libnix) matters: newlib's startup opens `mathieeedoubbas.library` from `LIBS:`, which a boot floppy or a bare Kickstart doesn't have.
+
+Other targets:
+
+- `make adf` - `release/RoboVac-Rescue.adf`, a bootable FFS floppy (Kickstart 2.04+) made by `tools/mkadf.py`.
+- `make lha` - `release/RoboVac-Rescue.lha`: the release drawer and its icon.
+- `make guide` - prints `docs/controller-guide.html` to `docs/RoboVac-Rescue-Controller-Guide.pdf` with headless Chrome.
 
 ### Build a clean Amiga release drawer
 
@@ -282,7 +308,7 @@ This creates:
 release/RoboVac-Rescue/
 ```
 
-containing the compiled `robovac` executable, root-level Workbench `*.info` files, `README.md`, and the runtime `tiles/` and `samples/` drawers. Source files, `.git`, GitHub Actions files and other development clutter are not copied into the release drawer.
+containing the compiled `robovac` executable and its icon (`robovac.info`, the owner's colour icon with the option ToolTypes), `README.md`, the controller guide, and the files the game loads from `tiles/` and `samples/` (the PNG sources and unused takes stay in the repository), with the drawer icon `release/RoboVac-Rescue.info` beside it. Source files, `.git`, GitHub Actions files and other development clutter are not copied into the release drawer.
 
 You can override the drawer name when needed:
 
