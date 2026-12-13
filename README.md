@@ -5,7 +5,7 @@ RoboVac Rescue is an AmigaOS C top-down robot hoover game using a custom 320x256
 ## Requirements and installing
 
 - **Any Amiga with Kickstart 2.04 or later**, 68000 and up, OCS, ECS or AGA. Nothing is needed from Workbench's `LIBS:`: the pictures are read by the game itself (no datatypes) and only ROM libraries are opened.
-- **Memory:** with 1 MB of chip RAM (A500+, A600, an A500 with a 1 MB Agnus, any A1200) everything plays, with the half-rate menu tune if there's no room for the full one. With 512 KB of chip RAM the game plays without sound.
+- **Memory:** 1 MB of chip RAM (A500+, A600, an A500 with a 1 MB Agnus, any A1200). Everything plays, with the half-rate menu tune if there's no room for the full one. With only 512 KB of chip RAM the screens fit but the robots' frames and the sounds don't: the robots show as blank squares, silently.
 - **Floppy:** write `RoboVac-Rescue.adf` to a disk (or a Gotek) and boot it. It starts by itself. On a 68000 the robots' frames take about 30 seconds to build at start-up ("LOADING..." shows meanwhile).
 - **Hard disk:** unpack `RoboVac-Rescue.lha` anywhere and double-click `robovac`.
 - **NTSC Amigas:** the game is 320x256, a PAL screen. It asks for a PAL screen when the machine offers one (ECS or AGA with the PAL monitor driver); otherwise the bottom of the playfield is out of sight. On a 60 Hz screen the game keeps to PAL time, so it runs at the speed it was made for.
