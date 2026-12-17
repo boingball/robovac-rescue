@@ -6,3 +6,10 @@ robovac_screen
 *.info
 *:Zone.Identifier
 experiments/
+# the game's own icons (the owner's robovac icon, with ToolTypes; drawer and disk
+# icons made from it) are part of the release
+!robovac.info
+!icons/*.info
+
+# make release / adf / lha output
+release/

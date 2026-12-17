@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RoboVac Rescue Controller Guide</title>
+<style>
+/* A printed controller card, in the game's colours: the sand floor, its
+   orange HUD and the hoovers' teal. `make guide` prints it to
+   docs/RoboVac-Rescue-Controller-Guide.pdf with headless Chrome. */
+:root {
+  --floor: #c8a36a;
+  --floor-deep: #7a5a2e;
+  --card: #f6f2ea;
+  --ink: #1d1a14;
+  --muted: #5f584c;
+  --rule: #d8cdb8;
+  --key: #fffdf8;
+  --key-edge: #a49882;
+  --head: #d8742a;        /* HUD orange */
+  --teal: #1f9a95;        /* the hoovers */
+  --red: #cf2433;
+  --blue: #1d5cbd;
+  --body: "Noto Sans", "Liberation Sans", Arial, sans-serif;
+  --mono: "Noto Sans Mono", "DejaVu Sans Mono", monospace;
+}
+* { box-sizing: border-box; }
+@page { size: A4; margin: 8mm; }
+body { margin: 0; background: var(--floor-deep); color: var(--ink); font-family: var(--body); font-size: 12.5px; line-height: 1.4; padding: 24px 16px 32px; }
+@media print { body { background: none; padding: 0; font-size: 11px; line-height: 1.32; } .card { box-shadow: none; padding: 14px 18px; gap: 8px; } .grid { gap: 10px 22px; } td { padding: 1px 0; } kbd { font-size: 10px; padding: 0 5px; } .logo { font-size: 40px; } }
+.card { max-width: 1000px; margin: 0 auto; background: var(--card); border-radius: 3px; box-shadow: 0 18px 40px rgba(0,0,0,.45); padding: 28px 32px; display: grid; gap: 16px; }
+.mast { border-bottom: 3px solid var(--ink); padding-bottom: 10px; display: flex; justify-content: space-between; align-items: end; flex-wrap: wrap; gap: 8px; }
+.logo { font-weight: 900; font-size: 46px; line-height: .9; margin: 0; }
+.logo span { color: var(--head); }
+.sub { font-weight: 700; text-transform: uppercase; letter-spacing: .14em; font-size: 11.5px; color: var(--muted); margin: 6px 0 0; }
+.edition { font-weight: 600; text-transform: uppercase; letter-spacing: .08em; font-size: 10.5px; color: var(--muted); text-align: right; }
+h2 { font-weight: 900; text-transform: uppercase; font-size: 15px; margin: 0 0 6px; color: var(--ink); }
+h2 small { font-weight: 600; font-size: 11px; color: var(--muted); letter-spacing: .04em; text-transform: none; margin-left: 6px; }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 24px; }
+section { border-top: 2px solid var(--rule); padding-top: 8px; }
+table { border-collapse: collapse; width: 100%; }
+td { padding: 3px 0; vertical-align: top; }
+td:first-child { width: 46%; padding-right: 10px; }
+kbd { display: inline-block; min-width: 22px; padding: 1px 6px; margin: 1px 1px; border: 1px solid var(--key-edge); border-bottom-width: 3px; border-radius: 4px; background: var(--key); font-family: var(--mono); font-size: 11px; font-weight: 700; text-align: center; }
+.p1 { color: var(--teal); font-weight: 800; }
+.p2 { color: var(--head); font-weight: 800; }
+.tip { background: #fff7e6; border-left: 4px solid var(--head); padding: 6px 10px; font-size: 11.5px; }
+.dot { display: inline-block; width: 11px; height: 11px; border-radius: 50%; vertical-align: -1px; margin-right: 3px; }
+.red { background: var(--red); } .blue { background: var(--blue); }
+code { font-family: var(--mono); font-size: 11px; background: #efe7d8; padding: 0 4px; border-radius: 3px; }
+.foot { font-size: 10.5px; color: var(--muted); border-top: 2px solid var(--rule); padding-top: 6px; }
+</style>
+<div class="card">
+  <div class="mast">
+    <div>
+      <p class="logo">Robo<span>Vac</span> Rescue</p>
+      <p class="sub">Controller guide &middot; version 1.0</p>
+    </div>
+    <div class="edition">Any Amiga with Kickstart 2.04+<br>68000 and up &middot; OCS / ECS / AGA</div>
+  </div>
+
+  <div class="grid">
+    <section>
+      <h2><span class="p1">Player 1</span><small>keyboard</small></h2>
+      <table>
+        <tr><td><kbd>&uarr;</kbd><kbd>&darr;</kbd><kbd>&larr;</kbd><kbd>&rarr;</kbd></td><td>Move</td></tr>
+        <tr><td><kbd>B</kbd> <kbd>Space</kbd></td><td>Fire a bolt</td></tr>
+        <tr><td><kbd>Right Alt</kbd> <kbd>Right Shift</kbd></td><td>Fire too: these never get blocked by other keys held</td></tr>
+        <tr><td>Two arrows together</td><td>A diagonal bolt</td></tr>
+      </table>
+    </section>
+    <section>
+      <h2><span class="p2">Player 2</span><small>keyboard</small></h2>
+      <table>
+        <tr><td><kbd>S</kbd> up, <kbd>Z</kbd> left, <kbd>C</kbd> right</td><td>Move</td></tr>
+        <tr><td><kbd>X</kbd> or <kbd>D</kbd></td><td>Down (D also gives the low diagonals with Z and C)</td></tr>
+        <tr><td><kbd>V</kbd></td><td>Fire a bolt (and join on the title screen)</td></tr>
+        <tr><td><kbd>Left Alt</kbd> <kbd>Left Shift</kbd> <kbd>Ctrl</kbd></td><td>Fire too, never blocked</td></tr>
+      </table>
+    </section>
+    <section>
+      <h2>Joysticks <small>and the CD32 pad</small></h2>
+      <table>
+        <tr><td>Joystick port</td><td><span class="p1">Player 1</span>; press fire once to switch it on (J1 shows)</td></tr>
+        <tr><td>Mouse port</td><td><span class="p2">Player 2</span>; fire to switch on (J2)</td></tr>
+        <tr><td>Fire</td><td>Bolt in play; hold about 2 s to start from a menu</td></tr>
+        <tr><td>Second button / <span class="dot blue"></span>blue</td><td>Confirm and start menus</td></tr>
+        <tr><td><span class="dot red"></span>Red (CD32)</td><td>Fire; picks the highlighted menu entry</td></tr>
+      </table>
+    </section>
+    <section>
+      <h2>Title screen <small>and menus</small></h2>
+      <table>
+        <tr><td><kbd>&larr;</kbd><kbd>&rarr;</kbd></td><td>Choose your hoover (<kbd>Z</kbd><kbd>C</kbd> for player 2)</td></tr>
+        <tr><td><kbd>Space</kbd> <kbd>Return</kbd> or right mouse</td><td>Start: then how many AI rivals, and how hard</td></tr>
+        <tr><td><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd></td><td>Straight to that many rivals</td></tr>
+        <tr><td><kbd>4</kbd></td><td>Game speed: low, normal, high</td></tr>
+        <tr><td><kbd>P</kbd></td><td>Party Mode: all the mini-games</td></tr>
+        <tr><td><kbd>Q</kbd></td><td>Pause: restart or main menu (<kbd>Q</kbd>/<kbd>Esc</kbd> resumes)</td></tr>
+        <tr><td><kbd>R</kbd></td><td>Restart the round, race or battle</td></tr>
+        <tr><td><kbd>Esc</kbd></td><td>Quit (from the title)</td></tr>
+      </table>
+    </section>
+  </div>
+
+  <div class="grid">
+    <section>
+      <h2>Options <small>Shell arguments or icon ToolTypes</small></h2>
+      <table>
+        <tr><td><code>SPEED=LOW|NORMAL|HIGH</code></td><td>Game speed to start with</td></tr>
+        <tr><td><code>BATTERY=EASY|NORMAL|HARD</code></td><td>How long a charge lasts</td></tr>
+        <tr><td><code>BIGHEAD</code></td><td>Big hoovers (<kbd>G</kbd> in play too)</td></tr>
+      </table>
+      <p style="margin:6px 0 0">The icon carries them switched off, in brackets: remove the brackets in Information to use one.</p>
+    </section>
+    <section>
+      <h2>Machines</h2>
+      <table>
+        <tr><td>Floppy</td><td>Boot <code>RoboVac-Rescue.adf</code> (Kickstart 2.04 or later)</td></tr>
+        <tr><td>Hard disk</td><td>Unpack the archive, double-click <code>robovac</code></td></tr>
+        <tr><td>A500 / A600, 1 MB chip RAM</td><td>Full sound (half-rate menu tune)</td></tr>
+        <tr><td>512 KB chip RAM</td><td>Not enough: robots and sound need 1 MB</td></tr>
+        <tr><td>NTSC Amiga</td><td>Uses a PAL screen when the machine offers one; game speed kept the same at 60 Hz</td></tr>
+      </table>
+    </section>
+  </div>
+
+  <p class="tip"><b>Two players on one keyboard:</b> on an A1200 keyboard, two keys in the same row of its key matrix can't be read together (Z, X, C and V are one row). Use Alt, Shift or Ctrl to fire while moving, and D for down with Z or C.</p>
+  <p class="foot">RoboVac Rescue 1.0 &middot; by boingball</p>
+</div>
+</html>

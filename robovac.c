@@ -1,4 +1,5 @@
 #include "robovac.h"
+#include "ilbm.c"
 
 #include "game.c"
 #include "ai.c"
@@ -195,7 +196,7 @@ static void HandleRawKey(UWORD rawCode)
         if (code == RAW_RIGHT) { if (!titleTwoPlayerArmed || titlePlayer2Locked) { titleSelectPlayer = 0; MarkTitlePanelDirty(); TitleChooseVariant(0, 1); } return; }
         if (code == RAW_Z) { if (!titleTwoPlayerArmed || titlePlayer2Locked) TitleArmTwoPlayer(); titleSelectPlayer = 1; MarkTitlePanelDirty(); TitleChooseVariant(1, -1); return; }
         if (code == RAW_C) { if (!titleTwoPlayerArmed || titlePlayer2Locked) TitleArmTwoPlayer(); titleSelectPlayer = 1; MarkTitlePanelDirty(); TitleChooseVariant(1, 1); return; }
-        if (code == RAW_V) { TitlePlayer2Fire(); return; }
+        if (code == RAW_V || code == RAW_LALT || code == RAW_LSHIFT || code == RAW_CTRL) { TitlePlayer2Fire(); return; }
         /* Don't hijack the title screen into a demo while the AI
          * difficulty/rival menus are up mid-selection - starting a match
          * pulls the rug out from under whatever the player was choosing
@@ -213,8 +214,11 @@ static void HandleRawKey(UWORD rawCode)
         if (code == RAW_H) { maxBattery = 36; batteryCostPerMove = 3; MarkHudStatusTextDirty(); return; }
     }
 
-    if (!keyUpEvent && code == RAW_B) { FirePlayerBolt(0); return; }
-    if (!keyUpEvent && code == RAW_V) { FirePlayerBolt(1); return; }
+    if (!keyUpEvent && (code == RAW_B || code == RAW_RALT || code == RAW_RSHIFT)) { FirePlayerBolt(0); return; }
+    if (!keyUpEvent && (code == RAW_V || code == RAW_LALT || code == RAW_LSHIFT || code == RAW_CTRL)) {
+        FirePlayerBolt(1);
+        return;
+    }
 
     if (!keyUpEvent && code == RAW_R) {
         if (gameState == GAME_PLAYING) { ResetLevel(); return; }
@@ -239,6 +243,9 @@ static void HandleRawKey(UWORD rawCode)
         case RAW_C:     keyRight[1] = !keyUpEvent; break;
         case RAW_S:     keyUp[1]    = !keyUpEvent; break;
         case RAW_X:     keyDown[1]  = !keyUpEvent; break;
+        /* D: down as well, in another matrix row from Z and C (X shares
+         * theirs), so the low diagonals arrive on an A1200 keyboard */
+        case RAW_D:     keyDown[1]  = !keyUpEvent; break;
         default: break;
     }
 }
@@ -679,12 +686,91 @@ static void DrainWindowMessages(void)
 
 
 /* -------------------------------------------------------------------------
+ * Version and options
+ * ------------------------------------------------------------------------- */
+
+static const char versionTag[] __attribute__((used)) = "$VER: RoboVac Rescue 1.0 (13.12.2026)";
+
+/* The screen's refresh: 50 on a PAL screen, 60 on NTSC. The game's timing
+ * (movement, timers, countdowns) is counted in PAL frames, so on a 60 Hz
+ * screen one frame in six leaves the game where it was. */
+static WORD displayHz = 50;
+
+static BOOL WordIs(const char *word, const char *name)
+{
+    while (*name) {
+        char a = *word++, b = *name++;
+        if (a >= 'a' && a <= 'z') a = (char)(a - 32);
+        if (a != b) return FALSE;
+    }
+    return *word == '\0';
+}
+
+/* One option word, from the Shell or a ToolType: SPEED=LOW|NORMAL|HIGH,
+ * BATTERY=EASY|NORMAL|HARD, BIGHEAD. Anything else (a ToolType in
+ * brackets, switched off) is ignored. */
+static void ApplyOption(const char *word)
+{
+    if (!word) return;
+    if (WordIs(word, "SPEED=LOW")) gameSpeed = GAME_SPEED_LOW;
+    else if (WordIs(word, "SPEED=NORMAL")) gameSpeed = GAME_SPEED_NORMAL;
+    else if (WordIs(word, "SPEED=HIGH")) gameSpeed = GAME_SPEED_HIGH;
+    else if (WordIs(word, "BATTERY=EASY")) { maxBattery = 110; batteryCostPerMove = 1; }
+    else if (WordIs(word, "BATTERY=NORMAL")) { maxBattery = 55; batteryCostPerMove = 2; }
+    else if (WordIs(word, "BATTERY=HARD")) { maxBattery = 36; batteryCostPerMove = 3; }
+    else if (WordIs(word, "BIGHEAD")) bigHeadMode = TRUE;
+}
+
+extern struct WBStartup *_WBenchMsg;
+struct Library *IconBase;
+
+/* The options: the Shell's arguments, or started from Workbench, the icon's
+ * ToolTypes (icon.library is opened only then, and only for this). */
+static void ReadOptions(int argc, char **argv)
+{
+    struct DiskObject *icon;
+    struct WBArg *arg;
+    BPTR old;
+    int i;
+
+    if (argc > 0) {
+        for (i = 1; i < argc; i++) ApplyOption(argv[i]);
+        return;
+    }
+    if (!_WBenchMsg || _WBenchMsg->sm_NumArgs < 1) return;
+    IconBase = OpenLibrary("icon.library", 36);
+    if (!IconBase) return;
+    arg = _WBenchMsg->sm_ArgList;
+    old = CurrentDir(arg->wa_Lock);
+    icon = GetDiskObject(arg->wa_Name);
+    CurrentDir(old);
+    if (icon) {
+        char **tt;
+        for (tt = (char **)icon->do_ToolTypes; tt && *tt; tt++) ApplyOption(*tt);
+        FreeDiskObject(icon);
+    }
+    CloseLibrary(IconBase);
+    IconBase = NULL;
+}
+
+
+/* -------------------------------------------------------------------------
  * Screen/window setup
  * ------------------------------------------------------------------------- */
 
 static BOOL OpenGameScreen(void)
 {
+    /* The game is 320 x 256: a PAL screen. An NTSC Amiga's own screens show
+     * 200 lines, so ask it for a PAL screen when its graphics offer one (an
+     * ECS or AGA machine with the PAL monitor); otherwise the bottom of the
+     * screen stays out of sight. */
+    ULONG displayID = INVALID_ID;
+    if (!(GfxBase->DisplayFlags & PAL) &&
+        ModeNotAvailable(PAL_MONITOR_ID | LORES_KEY) == 0)
+        displayID = PAL_MONITOR_ID | LORES_KEY;
+
     scr = OpenScreenTags(NULL,
+        displayID != INVALID_ID ? SA_DisplayID : TAG_IGNORE, displayID,
         SA_Width,       SCREEN_W,
         SA_Height,      SCREEN_H,
         SA_Depth,       DEPTH,
@@ -697,7 +783,22 @@ static BOOL OpenGameScreen(void)
         return FALSE;
     }
 
+    {
+        ULONG monitor = GetVPModeID(&scr->ViewPort) & MONITOR_ID_MASK;
+        BOOL pal = monitor == PAL_MONITOR_ID ||
+                   (monitor == DEFAULT_MONITOR_ID && (GfxBase->DisplayFlags & PAL));
+        displayHz = pal ? 50 : 60;
+        if (!pal) printf("NTSC screen: 60 Hz, the game kept to PAL time; the bottom 56 lines may be out of sight\n");
+    }
+
     LoadRGB4(&scr->ViewPort, palette, 32);
+
+    /* Building the robots' frames takes a while on a 68000: say so, rather
+     * than leave a black screen. */
+    SetAPen(&scr->RastPort, 13);
+    SetDrMd(&scr->RastPort, JAM1);
+    Move(&scr->RastPort, (SCREEN_W - 10 * 8) / 2, SCREEN_H / 2);
+    Text(&scr->RastPort, "LOADING...", 10);
 
     InitTitleEffectQuality();
 
@@ -764,9 +865,11 @@ static BOOL OpenGameScreen(void)
         printf("Optional PROGDIR:tiles/robovac-title.iff not loaded; starting at menu\n");
     }
 
-    LoadMenuMusicStream();
+    /* The game's own sounds first: on a 1 MB Amiga there may be no room
+     * left for the menu tune, and the game needs these more. */
     LoadRoundStartSamples();
     LoadGameplaySamples();
+    LoadMenuMusicStream();
 
     win = OpenWindowTags(NULL,
         WA_CustomScreen, (ULONG)scr,
@@ -856,9 +959,12 @@ static void CloseGameScreen(void)
 }
 
 
-int main(void)
+int main(int argc, char **argv)
 {
-    printf("RoboVac Rescue smooth AI prototype starting...\n");
+    WORD ntscFrame = 0;
+
+    printf("RoboVac Rescue 1.0 starting...\n");
+    ReadOptions(argc, argv);
     SeedRandom();
 
     if (!OpenGameScreen()) {
@@ -884,7 +990,10 @@ int main(void)
             titleIdleTicks = 0;
         }
 
-        StepGame();
+        /* On a 60 Hz screen, one frame in six holds the game still, so it
+         * runs at the speed it was made for (counted in PAL frames). */
+        if (displayHz == 60 && ++ntscFrame >= 6) ntscFrame = 0;
+        else StepGame();
         DrawFrame();
         WaitTOF();
         PresentFrame();
