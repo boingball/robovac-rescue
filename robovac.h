@@ -148,9 +148,14 @@ static const char __attribute__((used)) min_stack[] = "$STACK:65536";
 
 
 
-#define DIRTY_RECT_MAX_DRAW_RECTS 14
+/* A rect costs two small blits (restore, present) and a full frame some
+ * 60-85 ms on a 68000/68020 (the room, then the screen, 25,600 words each,
+ * plus every robot), so a crowded room keeps to rects rather than giving
+ * up after 8 or 14: 10 robots, their bolts and the tiles they clean need
+ * twenty or thirty. */
+#define DIRTY_RECT_MAX_DRAW_RECTS 48
 
-#define DIRTY_RECT_LOW_MAX_DRAW_RECTS 8
+#define DIRTY_RECT_LOW_MAX_DRAW_RECTS 40
 
 #define DIRTY_RECT_FALLBACK_AREA ((SCREEN_W * SCREEN_H) * 3 / 5)
 
@@ -2206,9 +2211,6 @@ static BOOL RectIntersects(WORD ax, WORD ay, WORD aw, WORD ah, WORD bx, WORD by,
 static BOOL DirtyGameplayRectsReady(void);
 static BOOL DirtyGameplayNoChanges(void);
 static void RestoreDirtyRectFromRoom(struct DirtyRect *rect);
-static void DrawRobotsIntersectingRect(struct DirtyRect *rect);
-static void DrawBoltsIntersectingRect(struct DirtyRect *rect);
-static void DrawHudIfDirty(struct DirtyRect *rect);
 static void DrawGameplayDirtyRects(void);
 static void ForceGameplayFullPresent(void);
 static void BeginGameplayDirtyRects(void);
@@ -2427,8 +2429,6 @@ static BOOL DirtyRectIntersectsRobotBounds(struct DirtyRect *rect, WORD id);
 static BOOL DirtyOverlayIntersectsRobot(WORD id);
 static ULONG DirtyRectArea(struct DirtyRect *rect);
 static ULONG DirtyRectsTotalArea(void);
-static BOOL DirtyRectsShouldMerge(struct DirtyRect *a, struct DirtyRect *b, WORD pad);
-static void MergeDirtyRectPair(WORD dst, WORD src);
 static void CoalesceDirtyRects(WORD pad);
 static BOOL BuildDirtyHorizontalStrips(void);
 static BOOL RobotDirtyBoundsUseQuad(WORD id);
@@ -2618,17 +2618,13 @@ static void DrawRoundStartOverlay(void);
 static void DrawPauseMenu(void);
 static void DrawAiSelectMenu(void);
 static void DrawAiDifficultyMenu(void);
-static BOOL RobotIntersectsRect(WORD id, struct DirtyRect *rect);
 static void DrawPuckIntersectingRect(struct DirtyRect *rect);
+static BOOL AddHudChangedRects(void);
 static void DrawAirHockeyPuckIntersectingRect(struct DirtyRect *rect);
 static void DrawDirtStormIntersectingRect(struct DirtyRect *rect);
-static BOOL BoltIntersectsRect(struct Bolt *bolt, struct DirtyRect *rect);
 static BOOL BonusBossIntersectsRect(struct DirtyRect *rect);
 static BOOL BonusBossExplosionIntersectsRect(struct DirtyRect *rect);
 static BOOL RoundGoOverlayIntersectsRect(struct DirtyRect *rect);
-static BOOL EmpRobotVisualIntersectsRect(WORD id, struct DirtyRect *rect);
-static void DrawEmpRobotVisualsIntersectingRect(struct DirtyRect *rect);
-static void DrawGameplayDirtyOverlays(struct DirtyRect *rect);
 static void DrawFrame(void);
 static void PresentFullFrame(void);
 static void PresentDirtyGameplayRects(void);

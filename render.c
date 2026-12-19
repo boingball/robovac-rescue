@@ -264,7 +264,7 @@ static void StoreDirtyRobotVisualState(WORD id)
 static ULONG DirtyRectArea(struct DirtyRect *rect)
 {
     if (!rect || rect->w <= 0 || rect->h <= 0) return 0;
-    return (ULONG)rect->w * (ULONG)rect->h;
+    return (ULONG)((UWORD)rect->w * (UWORD)rect->h);
 }
 
 static ULONG DirtyRectsTotalArea(void)
@@ -276,74 +276,68 @@ static ULONG DirtyRectsTotalArea(void)
     return area;
 }
 
-static BOOL DirtyRectsShouldMerge(struct DirtyRect *a, struct DirtyRect *b, WORD pad)
-{
-    WORD left;
-    WORD top;
-    WORD right;
-    WORD bottom;
-    ULONG mergedArea;
-    ULONG oldArea;
 
-    if (!a || !b) return FALSE;
-
-    if (RectIntersects(a->x - pad, a->y - pad, a->w + pad * 2, a->h + pad * 2,
-                       b->x, b->y, b->w, b->h)) {
-        left = (a->x < b->x) ? a->x : b->x;
-        top = (a->y < b->y) ? a->y : b->y;
-        right = (a->x + a->w > b->x + b->w) ? a->x + a->w : b->x + b->w;
-        bottom = (a->y + a->h > b->y + b->h) ? a->y + a->h : b->y + b->h;
-        mergedArea = (ULONG)(right - left) * (ULONG)(bottom - top);
-        oldArea = DirtyRectArea(a) + DirtyRectArea(b);
-        if (mergedArea <= oldArea + DIRTY_RECT_CLOSE_MERGE_MAX_AREA) return TRUE;
-    }
-
-    return FALSE;
-}
-
-static void MergeDirtyRectPair(WORD dst, WORD src)
-{
-    WORD left;
-    WORD top;
-    WORD right;
-    WORD bottom;
-
-    if (dst < 0 || src < 0 || dst >= dirtyRectCount || src >= dirtyRectCount || dst == src) return;
-
-    left = (dirtyRects[dst].x < dirtyRects[src].x) ? dirtyRects[dst].x : dirtyRects[src].x;
-    top = (dirtyRects[dst].y < dirtyRects[src].y) ? dirtyRects[dst].y : dirtyRects[src].y;
-    right = (dirtyRects[dst].x + dirtyRects[dst].w > dirtyRects[src].x + dirtyRects[src].w) ?
-            dirtyRects[dst].x + dirtyRects[dst].w : dirtyRects[src].x + dirtyRects[src].w;
-    bottom = (dirtyRects[dst].y + dirtyRects[dst].h > dirtyRects[src].y + dirtyRects[src].h) ?
-             dirtyRects[dst].y + dirtyRects[dst].h : dirtyRects[src].y + dirtyRects[src].h;
-
-    dirtyRects[dst].x = left;
-    dirtyRects[dst].y = top;
-    dirtyRects[dst].w = right - left;
-    dirtyRects[dst].h = bottom - top;
-
-    dirtyRectCount--;
-    if (src != dirtyRectCount) dirtyRects[src] = dirtyRects[dirtyRectCount];
-}
 
 static void CoalesceDirtyRects(WORD pad)
 {
+    /* The rects' edges and areas in local arrays, and the test of
+     * DirtyRectsShouldMerge written out: with thirty or forty rects (a full
+     * room of robots) the calls alone cost a 68000 tens of milliseconds a
+     * frame.  Merges until no pair wants merging, as before: a rect that
+     * grew is checked against the rest again at once. */
+    WORD l[MAX_DIRTY_RECTS], t[MAX_DIRTY_RECTS], r[MAX_DIRTY_RECTS], b[MAX_DIRTY_RECTS];
+    ULONG area[MAX_DIRTY_RECTS];
+    WORD n = dirtyRectCount, i, j;
     BOOL merged;
 
+    if (n < 2) return;
+    for (i = 0; i < n; i++) {
+        l[i] = dirtyRects[i].x;
+        t[i] = dirtyRects[i].y;
+        r[i] = (WORD)(dirtyRects[i].x + dirtyRects[i].w);
+        b[i] = (WORD)(dirtyRects[i].y + dirtyRects[i].h);
+        area[i] = (dirtyRects[i].w > 0 && dirtyRects[i].h > 0) ?
+                  (ULONG)((UWORD)dirtyRects[i].w * (UWORD)dirtyRects[i].h) : 0;
+    }
     do {
-        WORD i;
         merged = FALSE;
-        for (i = 0; i < dirtyRectCount && !merged; i++) {
-            WORD j;
-            for (j = i + 1; j < dirtyRectCount; j++) {
-                if (DirtyRectsShouldMerge(&dirtyRects[i], &dirtyRects[j], pad)) {
-                    MergeDirtyRectPair(i, j);
-                    merged = TRUE;
-                    break;
+        for (i = 0; i < n; i++) {
+            WORD pl, pt, pr, pb;
+            if (!area[i]) continue;
+            pl = (WORD)(l[i] - pad); pt = (WORD)(t[i] - pad);
+            pr = (WORD)(r[i] + pad); pb = (WORD)(b[i] + pad);
+            j = i + 1;
+            while (j < n) {
+                if (area[j] && l[j] < pr && pl < r[j] && t[j] < pb && pt < b[j]) {
+                    WORD nl = l[i] < l[j] ? l[i] : l[j];
+                    WORD nt = t[i] < t[j] ? t[i] : t[j];
+                    WORD nr = r[i] > r[j] ? r[i] : r[j];
+                    WORD nb = b[i] > b[j] ? b[i] : b[j];
+                    ULONG na = (ULONG)((UWORD)(nr - nl) * (UWORD)(nb - nt));
+                    if (na <= area[i] + area[j] + DIRTY_RECT_CLOSE_MERGE_MAX_AREA) {
+                        l[i] = nl; t[i] = nt; r[i] = nr; b[i] = nb; area[i] = na;
+                        n--;
+                        if (j != n) {
+                            l[j] = l[n]; t[j] = t[n]; r[j] = r[n]; b[j] = b[n]; area[j] = area[n];
+                        }
+                        pl = (WORD)(nl - pad); pt = (WORD)(nt - pad);
+                        pr = (WORD)(nr + pad); pb = (WORD)(nb + pad);
+                        merged = TRUE;
+                        j = i + 1;
+                        continue;
+                    }
                 }
+                j++;
             }
         }
     } while (merged);
+    for (i = 0; i < n; i++) {
+        dirtyRects[i].x = l[i];
+        dirtyRects[i].y = t[i];
+        dirtyRects[i].w = (WORD)(r[i] - l[i]);
+        dirtyRects[i].h = (WORD)(b[i] - t[i]);
+    }
+    dirtyRectCount = n;
 }
 
 static BOOL BuildDirtyHorizontalStrips(void)
@@ -455,9 +449,11 @@ static void GetRobotDirtyBounds(LONG px, LONG py, WORD id, WORD *x, WORD *y, WOR
     WORD right;
     WORD bottom;
     /* Include the cached speed trail around both the previous and current
-     * robot positions. Keeping this slightly generous makes the dirty-rect
-     * path erase an old trail without needing a full-frame redraw. */
-    const WORD margin = 8;
+     * robot positions, so the dirty-rect path erases an old trail without a
+     * full-frame redraw.  The trail (24x24 drawn at -4,-4) reaches 4 pixels
+     * out, the furthest anything of a robot is drawn; 8 made each robot's
+     * rect 32x32, nearly twice the 24x24 needed, on every frame it moved. */
+    const WORD margin = 4;
 
     if (RobotDirtyBoundsUseQuad(id)) {
         left = sx - (ROBOT_W / 2);
@@ -689,8 +685,8 @@ static void MarkDirtyHudIfChanged(void)
         }
     }
 
+    if (!AddHudChangedRects() && changed) AddDirtyRect(0, 0, SCREEN_W, HUD_H);
     if (changed) {
-        AddDirtyRect(0, 0, SCREEN_W, HUD_H);
         if (gameState == GAME_BONUS_PLAYING && dirtyPrevBossHealth != bonusBossHealth) {
             AddDirtyRect(80, 36, 160, 14);
         }
@@ -775,6 +771,16 @@ static void MarkDirtyBossArea(void)
     dirtyPrevBossExplosionTicks = bonusBossExplosionTicks;
 }
 
+/* Several game steps in one frame (when frames take longer than a 50th of
+ * a second): the screen still shows where things were before the first,
+ * and only where they are after the last will be drawn.  So the first
+ * step starts the frame's rects and notes what is on screen, the steps
+ * after it add to them (cleaned tiles and the like), and only the last
+ * works out the rects of what moved: on a 7 MHz A500 this bookkeeping
+ * cost as much as the game itself. */
+static BOOL dirtyKeepRects = FALSE;     /* not the frame's first step */
+static BOOL dirtyMoreSteps = FALSE;     /* not the frame's last step */
+
 static void BeginGameplayDirtyRects(void)
 {
     WORD i;
@@ -784,6 +790,7 @@ static void BeginGameplayDirtyRects(void)
         return;
     }
 
+    if (dirtyKeepRects && dirtyRectsBuiltForFrame) return;
     ClearDirtyRects();
 
     if (roundCountdownTicks > 0 || pauseMenuOpen) {
@@ -822,6 +829,10 @@ static void FinishGameplayDirtyRects(void)
 
     if (!IsArenaPlaying()) {
         ForceGameplayFullPresent();
+        return;
+    }
+    if (dirtyMoreSteps && dirtyRectsBuiltForFrame) {
+        if (roundCountdownTicks > 0 || pauseMenuOpen) ForceGameplayFullPresent();
         return;
     }
 
@@ -2880,6 +2891,71 @@ static void DrawBumperFallingRobot(WORD id)
 }
 
 
+/* ---- One-pass masked blits ------------------------------------------
+ * BltMaskBitMapRastPort makes three passes over every plane (XOR, AND,
+ * XOR); a cookie-cut with the blitter's A (mask), B (sprite) and C (the
+ * picture) channels does it in one, which for the robots, bolts and
+ * trails of a busy room more than halves their blitter time.  Only for a
+ * plain bitmap rastport with the shape wholly inside it, and a source
+ * on a 16-pixel boundary; anything else goes to graphics.library. */
+#define CUSTOM_REGS ((volatile struct Custom *)0xdff000)
+
+static void BltMaskFast(struct BitMap *src, WORD srcX, WORD srcY,
+                        struct RastPort *rp, WORD dx, WORD dy, WORD w, WORD h,
+                        struct BitMap *mbm)
+{
+    struct BitMap *dst = rp->BitMap;
+    PLANEPTR mask = mbm ? mbm->Planes[0] : NULL;
+    volatile struct Custom *c = CUSTOM_REGS;
+    UWORD words, shift, d, p;
+    LONG srcOff, dstOff, maskOff;
+    WORD dstBpr, srcBpr, maskBpr;
+
+    if (!mask || rp->Layer || !dst || (rp->Mask & 0x1F) != 0x1F || (srcX & 15) ||
+        dx < 0 || dy < 0 || w <= 0 || h <= 0 || h > 1024 ||
+        dx + w > (WORD)(dst->BytesPerRow * 8) || dy + h > (WORD)dst->Rows ||
+        srcY < 0 || srcY + h > (WORD)src->Rows || srcY + h > (WORD)mbm->Rows || srcX + w > (WORD)(src->BytesPerRow * 8) ||
+        src->Depth < dst->Depth || !PixelDirect(rp)) {
+        BltMaskBitMapRastPort(src, srcX, srcY, rp, dx, dy, w, h, (ABC | ABNC | ANBC), mask);
+        return;
+    }
+    d = dst->Depth;
+    if (d > 8) d = 8;
+    shift = (UWORD)(dx & 15);
+    words = (UWORD)(((w + 15) >> 4) + 1);
+    dstBpr = (WORD)dst->BytesPerRow;
+    srcBpr = (WORD)src->BytesPerRow;
+    maskBpr = (WORD)mbm->BytesPerRow;
+    srcOff = (LONG)srcY * srcBpr + (srcX >> 3);
+    maskOff = (LONG)srcY * maskBpr + (srcX >> 3);
+    dstOff = (LONG)dy * dstBpr + ((dx >> 4) << 1);
+    /* the extra word may reach past the destination's row; still inside
+     * the bitmap except on its last row at its right edge */
+    if ((dx >> 4) + words > (UWORD)(dstBpr >> 1) && dy + h >= (WORD)dst->Rows) {
+        BltMaskBitMapRastPort(src, srcX, srcY, rp, dx, dy, w, h, (ABC | ABNC | ANBC), mask);
+        return;
+    }
+
+    OwnBlitter();
+    for (p = 0; p < d; p++) {
+        WaitBlit();
+        c->bltcon0 = (UWORD)((shift << 12) | 0x0FCA);
+        c->bltcon1 = (UWORD)(shift << 12);
+        c->bltafwm = 0xFFFF;
+        c->bltalwm = 0x0000;
+        c->bltamod = (WORD)(maskBpr - (WORD)(words << 1));
+        c->bltbmod = (WORD)(srcBpr - (WORD)(words << 1));
+        c->bltcmod = (WORD)(dstBpr - (WORD)(words << 1));
+        c->bltdmod = (WORD)(dstBpr - (WORD)(words << 1));
+        c->bltapt = (APTR)((UBYTE *)mask + maskOff);
+        c->bltbpt = (APTR)((UBYTE *)src->Planes[p] + srcOff);
+        c->bltcpt = (APTR)((UBYTE *)dst->Planes[p] + dstOff);
+        c->bltdpt = (APTR)((UBYTE *)dst->Planes[p] + dstOff);
+        c->bltsize = (UWORD)((h << 6) | words);
+    }
+    DisownBlitter();
+}
+
 static void DrawRobotBob(WORD id)
 {
     WORD sx;
@@ -2948,11 +3024,8 @@ static void DrawRobotBob(WORD id)
             DrawRobotBobScaled2(srcX, sx, sy);
         } else if (raceTurning && robots[id].turnTicks > 3) {
             WORD turnSrcX = (robots[id].spriteVariant * SPR_STATE_COUNT + robots[id].prevSpriteIndex) * ROBOT_W;
-            BltMaskBitMapRastPort(robotCacheBM, turnSrcX, 0,
-                                  &renderRP, sx, sy,
-                                  ROBOT_W, ROBOT_H,
-                                  (ABC | ABNC | ANBC),
-                                  robotMaskBM->Planes[0]);
+            BltMaskFast(robotCacheBM, turnSrcX, 0, &renderRP, sx, sy,
+                        ROBOT_W, ROBOT_H, robotMaskBM);
         } else if (robots[id].turnTicks > 1 && robots[id].prevSpriteIndex != robots[id].spriteIndex) {
             WORD turnSrcX = (robots[id].spriteVariant * SPR_STATE_COUNT + robots[id].prevSpriteIndex) * ROBOT_W;
             /* Sweep continuously through the corner instead of holding one
@@ -2961,11 +3034,8 @@ static void DrawRobotBob(WORD id)
             if (robots[id].turnDirection < 0) angleStep = -angleStep;
             DrawRobotBobRotated(turnSrcX, sx, sy, angleStep);
         } else {
-            BltMaskBitMapRastPort(robotCacheBM, srcX, 0,
-                                  &renderRP, sx, sy,
-                                  ROBOT_W, ROBOT_H,
-                                  (ABC | ABNC | ANBC),
-                                  robotMaskBM->Planes[0]);
+            BltMaskFast(robotCacheBM, srcX, 0, &renderRP, sx, sy,
+                        ROBOT_W, ROBOT_H, robotMaskBM);
         }
     } else {
         SetAPen(&renderRP, 16 + 1);
@@ -3026,11 +3096,8 @@ static void DrawBoltSprite(struct Bolt *bolt)
     if (boltCacheBM && boltMaskBM && boltMaskBM->Planes[0]) {
         frame = BoltFrameForDirection(bolt);
         srcX = frame * ROBOT_W;
-        BltMaskBitMapRastPort(boltCacheBM, srcX, 0,
-                              &renderRP, sx, sy,
-                              ROBOT_W, ROBOT_H,
-                              (ABC | ABNC | ANBC),
-                              boltMaskBM->Planes[0]);
+        BltMaskFast(boltCacheBM, srcX, 0, &renderRP, sx, sy,
+                    ROBOT_W, ROBOT_H, boltMaskBM);
         return;
     }
 
@@ -3398,8 +3465,58 @@ static void MiniCharScaled(struct RastPort *rp, WORD x, WORD y, char ch, UBYTE p
 }
 
 
+/* The mini font straight into the bitplanes, a 3-pixel glyph row per plane
+ * at a time: WritePixel, even the direct one, costs about 140 us a dot on a
+ * 7 MHz A500, and the HUD's ~40 characters of text took some 70 ms a frame. */
+static BOOL MiniTextDirect(struct RastPort *rp, WORD x, WORD y, const char *s, UBYTE pen)
+{
+    struct BitMap *bm;
+    UBYTE mask;
+    WORD bpr, d;
+
+    if (!PixelDirect(rp)) return FALSE;
+    bm = rp->BitMap;
+    bpr = (WORD)bm->BytesPerRow;
+    if (y < 0 || y + 5 > (WORD)bm->Rows) return FALSE;
+    mask = rp->Mask;
+    d = bm->Depth;
+    WaitBlit();
+    for (; *s; s++, x += 4) {
+        const UBYTE *glyph;
+        WORD row;
+        if (x < 0 || x + 3 > bpr * 8) continue;
+        glyph = MiniGlyph(*s);
+        for (row = 0; row < 5; row++) {
+            /* the glyph's 3 bits, left-aligned in a 16-bit window at x */
+            UWORD bits = (UWORD)((glyph[row] & 7) << 13) >> (x & 7);
+            ULONG offset = (ULONG)(y + row) * bpr + (ULONG)(x >> 3);
+            UBYTE hi = (UBYTE)(bits >> 8), lo = (UBYTE)bits;
+            WORD i;
+            if (!bits) continue;
+            for (i = 0; i < d; i++) {
+                UBYTE *p;
+                if (!(mask & (1 << i)) || !bm->Planes[i]) continue;
+                p = (UBYTE *)bm->Planes[i] + offset;
+                if (pen & (1 << i)) {
+                    p[0] |= hi;
+                    if (lo) p[1] |= lo;
+                } else {
+                    p[0] &= (UBYTE)~hi;
+                    if (lo) p[1] &= (UBYTE)~lo;
+                }
+            }
+        }
+    }
+    return TRUE;
+}
+
+
 static void MiniTextScaled(struct RastPort *rp, WORD x, WORD y, const char *s, UBYTE pen, WORD scale)
 {
+    if (scale <= 1 && MiniTextDirect(rp, x, y, s, pen)) {
+        SetAPen(rp, pen);       /* as the dot-by-dot path leaves it */
+        return;
+    }
     while (*s) {
         MiniCharScaled(rp, x, y, *s, pen, scale);
         x += 4 * scale;
@@ -3731,47 +3848,74 @@ static void DrawTitleCarousel(void)
 }
 
 
-static void DrawRobotHealthStrip(void)
+static WORD RobotHealthFill(WORD i)
 {
-    WORD i;
     WORD slotW = SCREEN_W / MAX_ROBOTS;
+    WORD fill = (robots[i].battery * (slotW - 8)) / maxBattery;
+    if (fill < 0) fill = 0;
+    if (fill > slotW - 8) fill = slotW - 8;
+    return fill;
+}
 
-    for (i = 0; i < robotCount; i++) {
-        WORD x = i * slotW;
-        WORD fill;
-        char scoreText[4];
-        UBYTE pen = robots[i].battery > 25 ? 13 : 12;
 
-        SetAPen(&renderRP, (i < humanPlayers) ? 4 : 8);
-        RectFill(&renderRP, x, 12, x + slotW - 2, 29);
-        SetAPen(&renderRP, 0);
-        RectFill(&renderRP, x + 1, 13, x + slotW - 3, 28);
+/* "%d" for the HUD panels without snprintf, slow on a 68000 */
+static char *HudNumber(char *p, WORD v)
+{
+    char t[6];
+    WORD n = 0;
+    if (v < 0) { *p++ = '-'; v = (WORD)-v; }
+    do { t[n++] = (char)('0' + v % 10); v = (WORD)(v / 10); } while (v && n < 5);
+    while (n) *p++ = t[--n];
+    *p = 0;
+    return p;
+}
 
-        MiniText(&renderRP, x + 2, 14, RobotTag(i), (i < humanPlayers) ? 14 : 7);
-        snprintf(scoreText, sizeof(scoreText), "%d", robots[i].score);
-        MiniText(&renderRP, x + 21, 14, scoreText, 13);
-        if (robots[i].powerMovesLeft > 0) {
-            MiniText(&renderRP, x + 2, 26, "P", 14);
-        } else if (robots[i].cleanStreak > 0) {
-            char streakText[8];
-            snprintf(streakText, sizeof(streakText), "%d/%d", robots[i].cleanStreak, robots[i].powerCleanTarget);
-            MiniText(&renderRP, x + 2, 26, streakText, 14);
-        }
+static void DrawRobotHealthSlot(struct RastPort *rp, WORD i)
+{
+    WORD slotW = SCREEN_W / MAX_ROBOTS;
+    WORD x = i * slotW;
+    WORD fill;
+    char scoreText[8];
+    UBYTE pen = robots[i].battery > 25 ? 13 : 12;
 
-        SetAPen(&renderRP, 1);
-        RectFill(&renderRP, x + 2, 21, x + slotW - 5, 25);
-        fill = (robots[i].battery * (slotW - 8)) / maxBattery;
-        if (fill < 0) fill = 0;
-        if (fill > slotW - 8) fill = slotW - 8;
-        if (fill > 0) {
-            SetAPen(&renderRP, pen);
-            RectFill(&renderRP, x + 3, 22, x + 2 + fill, 24);
-        }
+    SetAPen(rp, (i < humanPlayers) ? 4 : 8);
+    RectFill(rp, x, 12, x + slotW - 2, 29);
+    SetAPen(rp, 0);
+    RectFill(rp, x + 1, 13, x + slotW - 3, 28);
+
+    MiniText(rp, x + 2, 14, RobotTag(i), (i < humanPlayers) ? 14 : 7);
+    HudNumber(scoreText, robots[i].score);
+    scoreText[3] = 0;       /* (as the 4-byte snprintf had it) */
+    MiniText(rp, x + 21, 14, scoreText, 13);
+    if (robots[i].powerMovesLeft > 0) {
+        MiniText(rp, x + 2, 26, "P", 14);
+    } else if (robots[i].cleanStreak > 0) {
+        char streakText[16];
+        char *q = HudNumber(streakText, robots[i].cleanStreak);
+        *q++ = '/';
+        HudNumber(q, robots[i].powerCleanTarget);
+        streakText[7] = 0;  /* (as the 8-byte snprintf had it) */
+        MiniText(rp, x + 2, 26, streakText, 14);
+    }
+
+    SetAPen(rp, 1);
+    RectFill(rp, x + 2, 21, x + slotW - 5, 25);
+    fill = RobotHealthFill(i);
+    if (fill > 0) {
+        SetAPen(rp, pen);
+        RectFill(rp, x + 3, 22, x + 2 + fill, 24);
     }
 }
 
 
-static void DrawJoystickIcons(void)
+static void DrawRobotHealthStrip(void)
+{
+    WORD i;
+    for (i = 0; i < robotCount; i++) DrawRobotHealthSlot(&renderRP, i);
+}
+
+
+static void DrawJoystickIconsTo(struct RastPort *rp)
 {
     WORD i;
 
@@ -3780,12 +3924,18 @@ static void DrawJoystickIcons(void)
         WORD y = 4;
 
         if (!joyEnabled[i]) continue;
-        SetAPen(&renderRP, 4);
-        RectFill(&renderRP, x, y, x + 14, y + 10);
-        SetAPen(&renderRP, 0);
-        RectFill(&renderRP, x + 1, y + 1, x + 13, y + 9);
-        MiniText(&renderRP, x + 3, y + 3, (i == 0) ? "J1" : "J2", 14);
+        SetAPen(rp, 4);
+        RectFill(rp, x, y, x + 14, y + 10);
+        SetAPen(rp, 0);
+        RectFill(rp, x + 1, y + 1, x + 13, y + 9);
+        MiniText(rp, x + 3, y + 3, (i == 0) ? "J1" : "J2", 14);
     }
+}
+
+
+static void DrawJoystickIcons(void)
+{
+    DrawJoystickIconsTo(&renderRP);
 }
 
 
@@ -4319,9 +4469,169 @@ static void DrawFloodHouseHud(void)
 }
 
 
+/* ---- The gameplay HUD, kept in its own bitmap --------------------------
+ * Every change of a battery, score or the dirt count redrew the whole HUD:
+ * on a 7 MHz A500 about 80 ms a frame.  It is kept in hudBM instead, and
+ * only the parts that changed are drawn again (the status line, or one
+ * robot's panel); each frame copies it in with one blit. */
+static struct BitMap *hudBM = NULL;
+static struct RastPort hudRP;
+static BOOL hudCacheTried = FALSE;
+static BOOL hudValid = FALSE;
+static BOOL hudShownWhole = FALSE;    /* the screen's HUD is hudBM's */
+static char hudPrevStatus[160];
+static UBYTE hudPrevStatusPen = 0, hudPrevJoy = 0;
+static WORD hudPrevRobots = -1, hudPrevHumans = -1;
+static ULONG hudPrevSlot[MAX_ROBOTS];
+
+#define HUD_KEY(k, v) ((k) = ((k) << 5) + (k) + (ULONG)(v))
+static ULONG HudSlotKey(WORD i)
+{
+    const char *tag = RobotTag(i);
+    ULONG k = (ULONG)robots[i].score;
+    HUD_KEY(k, RobotHealthFill(i));
+    HUD_KEY(k, robots[i].battery > 25 ? 1 : 0);
+    HUD_KEY(k, robots[i].powerMovesLeft > 0 ? 1 : 0);
+    HUD_KEY(k, robots[i].powerMovesLeft > 0 ? 0 : robots[i].cleanStreak);
+    HUD_KEY(k, robots[i].powerCleanTarget);
+    HUD_KEY(k, (UBYTE)tag[0]);
+    HUD_KEY(k, (UBYTE)tag[1]);
+    HUD_KEY(k, (UBYTE)tag[2]);
+    return k;
+}
+
+static void DrawHudCached(const char *status, UBYTE statusPen)
+{
+    WORD i, slotW = SCREEN_W / MAX_ROBOTS;
+    UBYTE joy = (UBYTE)((joyEnabled[0] ? 1 : 0) | (joyEnabled[1] ? 2 : 0));
+    BOOL all = !hudValid || hudPrevRobots != robotCount || hudPrevHumans != humanPlayers;
+    BOOL top = all || joy != hudPrevJoy || statusPen != hudPrevStatusPen ||
+               strcmp(status, hudPrevStatus) != 0;
+
+    if (all) {
+        SetAPen(&hudRP, 0);
+        RectFill(&hudRP, 0, 0, SCREEN_W - 1, HUD_H - 1);
+    } else if (top) {
+        /* the status line's band; the icons hang into the panels below,
+         * which the panels then cover, as when drawn whole */
+        SetAPen(&hudRP, 0);
+        RectFill(&hudRP, 0, 0, SCREEN_W - 1, 11);
+    }
+    if (top) {
+        DrawJoystickIconsTo(&hudRP);
+        PutText(&hudRP, 4, 8, status, statusPen);
+        strncpy(hudPrevStatus, status, sizeof(hudPrevStatus) - 1);
+        hudPrevStatus[sizeof(hudPrevStatus) - 1] = 0;
+        hudPrevStatusPen = statusPen;
+        hudPrevJoy = joy;
+    }
+    for (i = 0; i < robotCount; i++) {
+        ULONG key = HudSlotKey(i);
+        BOOL under = top && joy && (i * slotW + slotW > SCREEN_W - 38);
+        if (all || under || key != hudPrevSlot[i]) {
+            if (!all) {
+                SetAPen(&hudRP, 0);
+                RectFill(&hudRP, i * slotW, 12, i * slotW + slotW - 1, HUD_H - 1);
+            }
+            DrawRobotHealthSlot(&hudRP, i);
+            hudPrevSlot[i] = key;
+        }
+    }
+    hudPrevRobots = robotCount;
+    hudPrevHumans = humanPlayers;
+    hudValid = TRUE;
+}
+
+static BOOL HudCacheReady(void)
+{
+    if (!hudCacheTried) {
+        hudCacheTried = TRUE;
+        hudBM = AllocBitMap(SCREEN_W, HUD_H, DEPTH, BMF_CLEAR, renderRP.BitMap);
+        if (hudBM) {
+            InitRastPort(&hudRP);
+            hudRP.BitMap = hudBM;
+            if (renderRP.Font) SetFont(&hudRP, renderRP.Font);
+        }
+    }
+    return hudBM != NULL;
+}
+
+
+/* Whether the HUD is drawn from hudBM: the playing states, whose HUD is
+ * the status line over the robots' panels. */
+static BOOL HudUsesCache(void)
+{
+    if (gameState != GAME_PLAYING && gameState != GAME_BONUS_PLAYING) return FALSE;
+    return HudCacheReady();
+}
+
+static const char *HudStatusText(UBYTE *pen)
+{
+    if (lastPowerTicks > 0 && lastPowerText[0]) {
+        *pen = 14;
+        return lastPowerText;
+    }
+    if (dirtyHudStatusText) {
+        if (gameState == GAME_BONUS_PLAYING) {
+            snprintf(cachedHudStatusText, sizeof(cachedHudStatusText),
+                     "R6 BONUS BOSS:%d MOVE:%d", bonusBossHealth, batteryCostPerMove);
+        } else if (hooverModeActive) {
+            snprintf(cachedHudStatusText, sizeof(cachedHudStatusText),
+                     "HOOVER MODE %s DIRT:%d", roomNames[roomType], dirtLeft);
+        } else if (demoModeActive) {
+            snprintf(cachedHudStatusText, sizeof(cachedHudStatusText),
+                     "ATTRACT %s DIRT:%d", roomNames[roomType], dirtLeft);
+        } else {
+            snprintf(cachedHudStatusText, sizeof(cachedHudStatusText),
+                     "R%d %s DIRT:%d MOVE:%d", roundIndex + 1, roomNames[roomType], dirtLeft, batteryCostPerMove);
+        }
+        dirtyHudStatusText = FALSE;
+    }
+    *pen = 7;
+    return cachedHudStatusText;
+}
+
+static void UpdateHudCache(void)
+{
+    UBYTE pen;
+    const char *status = HudStatusText(&pen);
+    DrawHudCached(status, pen);
+}
+
+/* The parts of the HUD that will look different when next drawn: the
+ * status line, or a robot's panel.  FALSE when it has to be drawn whole. */
+static BOOL AddHudChangedRects(void)
+{
+    WORD i, slotW = SCREEN_W / MAX_ROBOTS;
+    UBYTE pen, joy;
+    const char *status;
+
+    if (!HudUsesCache()) return FALSE;
+    if (!hudShownWhole || !hudValid || hudPrevRobots != robotCount || hudPrevHumans != humanPlayers) {
+        AddDirtyRect(0, 0, SCREEN_W, HUD_H);
+        return TRUE;
+    }
+    status = HudStatusText(&pen);
+    joy = (UBYTE)((joyEnabled[0] ? 1 : 0) | (joyEnabled[1] ? 2 : 0));
+    if (joy != hudPrevJoy || pen != hudPrevStatusPen || strcmp(status, hudPrevStatus) != 0)
+        AddDirtyRect(0, 0, SCREEN_W, 15);   /* (the joystick icons reach y=14) */
+    for (i = 0; i < robotCount; i++)
+        if (HudSlotKey(i) != hudPrevSlot[i]) AddDirtyRect(i * slotW, 12, slotW, HUD_H - 12);
+    return TRUE;
+}
+
+
 static void DrawHud(void)
 {
     char b[160];
+
+    if (HudUsesCache()) {
+        UpdateHudCache();
+        BltBitMap(hudBM, 0, 0, renderRP.BitMap, 0, 0, SCREEN_W, HUD_H, 0xC0, 0xFF, NULL);
+        hudShownWhole = TRUE;
+        return;
+    }
+    hudShownWhole = FALSE;
 
     SetAPen(&renderRP, 0);
     RectFill(&renderRP, 0, 0, SCREEN_W - 1, HUD_H - 1);
@@ -4365,6 +4675,7 @@ static void DrawHud(void)
         PutText(&renderRP, 72, 42, bonusAvailable ? "Space/Fire bonus" : "Space/Fire", 7);
         return;
     }
+
 
     if (lastPowerTicks > 0 && lastPowerText[0]) {
         PutText(&renderRP, 4, 8, lastPowerText, 14);
@@ -4587,29 +4898,7 @@ static void RestoreDirtyRectFromRoom(struct DirtyRect *rect)
     }
 }
 
-static BOOL RobotIntersectsRect(WORD id, struct DirtyRect *rect)
-{
-    WORD x;
-    WORD y;
-    WORD w;
-    WORD h;
 
-    if (!rect || id < 0 || id >= robotCount) return FALSE;
-    GetRobotDirtyBounds(robots[id].px, robots[id].py, id, &x, &y, &w, &h);
-    return RectIntersects(rect->x, rect->y, rect->w, rect->h, x, y, w, h);
-}
-
-static void DrawRobotsIntersectingRect(struct DirtyRect *rect)
-{
-    WORD i;
-
-    for (i = humanPlayers; i < robotCount; i++) {
-        if (RobotIntersectsRect(i, rect)) DrawRobotBob(i);
-    }
-    for (i = 0; i < humanPlayers; i++) {
-        if (RobotIntersectsRect(i, rect)) DrawRobotBob(i);
-    }
-}
 
 static void DrawPuckIntersectingRect(struct DirtyRect *rect)
 {
@@ -4644,35 +4933,8 @@ static void DrawDirtStormIntersectingRect(struct DirtyRect *rect)
     if (RectIntersects(rect->x, rect->y, rect->w, rect->h, x, y, ROBOT_W, ROBOT_H)) DrawDirtStorm();
 }
 
-static BOOL BoltIntersectsRect(struct Bolt *bolt, struct DirtyRect *rect)
-{
-    WORD x;
-    WORD y;
 
-    if (!bolt || !bolt->active || !rect) return FALSE;
-    x = MAP_X + FP_TO_INT(bolt->px) - 1;
-    y = MAP_Y + FP_TO_INT(bolt->py) - 1;
-    return RectIntersects(rect->x, rect->y, rect->w, rect->h, x, y, ROBOT_W + 2, ROBOT_H + 2);
-}
 
-static void DrawBoltsIntersectingRect(struct DirtyRect *rect)
-{
-    WORD i;
-
-    for (i = 0; i < robotCount; i++) {
-        if (BoltIntersectsRect(&playerBolts[i], rect)) DrawPlayerBolt(i);
-    }
-    for (i = 0; i < MAX_BOSS_BOLTS; i++) {
-        if (BoltIntersectsRect(&bossBolts[i], rect)) DrawBoltSprite(&bossBolts[i]);
-    }
-}
-
-static void DrawHudIfDirty(struct DirtyRect *rect)
-{
-    if (!rect) return;
-    if (!RectIntersects(rect->x, rect->y, rect->w, rect->h, 0, 0, SCREEN_W, HUD_H)) return;
-    DrawHud();
-}
 
 static BOOL BonusBossIntersectsRect(struct DirtyRect *rect)
 {
@@ -4715,30 +4977,49 @@ static BOOL RoundGoOverlayIntersectsRect(struct DirtyRect *rect)
                           ROUND_GO_TEXT_W, ROUND_GO_TEXT_H);
 }
 
-static BOOL EmpRobotVisualIntersectsRect(WORD id, struct DirtyRect *rect)
+
+
+
+static WORD drawRectL[MAX_DIRTY_RECTS], drawRectT[MAX_DIRTY_RECTS];
+static WORD drawRectR[MAX_DIRTY_RECTS], drawRectB[MAX_DIRTY_RECTS];
+static WORD drawRectN = 0;
+
+static void DrawSetRects(const struct DirtyRect *rects, WORD n)
 {
-    struct DirtyRect empRect;
-
-    if (!rect) return FALSE;
-    if (!GetEmpRobotVisualRect(id, &empRect)) return FALSE;
-    return RectIntersects(rect->x, rect->y, rect->w, rect->h,
-                          empRect.x, empRect.y, empRect.w, empRect.h);
-}
-
-static void DrawEmpRobotVisualsIntersectingRect(struct DirtyRect *rect)
-{
-    WORD i;
-
-    for (i = 0; i < robotCount; i++) {
-        if (EmpRobotVisualIntersectsRect(i, rect)) DrawEmpRobotVisual(i);
+    WORD k;
+    for (k = 0; k < n; k++) {
+        drawRectL[k] = rects[k].x;
+        drawRectT[k] = rects[k].y;
+        drawRectR[k] = (WORD)(rects[k].x + rects[k].w);
+        drawRectB[k] = (WORD)(rects[k].y + rects[k].h);
     }
+    drawRectN = n;
 }
 
-static void DrawGameplayDirtyOverlays(struct DirtyRect *rect)
+/* Whether the box overlaps any of this frame's rects (as RectIntersects) */
+static BOOL DrawHitsRects(const struct DirtyRect *box)
 {
-    if (RoundGoOverlayIntersectsRect(rect)) DrawRoundStartOverlay();
-    DrawEmpRobotVisualsIntersectingRect(rect);
+    WORD l = box->x, t = box->y, r, b, k;
+
+    if (box->w <= 0 || box->h <= 0) return FALSE;
+    r = (WORD)(l + box->w);
+    b = (WORD)(t + box->h);
+    for (k = 0; k < drawRectN; k++)
+        if (drawRectL[k] < r && l < drawRectR[k] && drawRectT[k] < b && t < drawRectB[k])
+            return TRUE;
+    return FALSE;
 }
+
+/* A bolt's box, as BoltIntersectsRect has it */
+static BOOL BoltBox(struct Bolt *bolt, struct DirtyRect *box)
+{
+    box->x = (WORD)(MAP_X + FP_TO_INT(bolt->px) - 1);
+    box->y = (WORD)(MAP_Y + FP_TO_INT(bolt->py) - 1);
+    box->w = ROBOT_W + 2;
+    box->h = ROBOT_H + 2;
+    return TRUE;
+}
+
 
 static void DrawGameplayDirtyRects(void)
 {
@@ -4746,22 +5027,69 @@ static void DrawGameplayDirtyRects(void)
 
     if (!DirtyGameplayRectsReady()) return;
 
-    for (i = 0; i < dirtyRectCount; i++) {
-        struct DirtyRect rect = dirtyRects[i];
-        if (rect.x >= SCREEN_W || rect.y >= SCREEN_H || rect.w <= 0 || rect.h <= 0) continue;
-        if (rect.x + rect.w > SCREEN_W) rect.w = SCREEN_W - rect.x;
-        if (rect.y + rect.h > SCREEN_H) rect.h = SCREEN_H - rect.y;
+    /* Every rect's background first, then each layer over all of them:
+     * a robot that two rects touch is drawn once, not twice, and the
+     * layers still stack in the same order.  Each thing's bounds are worked
+     * out once and tested against all the rects' edges (DrawHitsRects): a
+     * room of ten robots has some thirty rects, and the tests had cost a
+     * 7 MHz 68000 more than the drawing. */
+    {
+        struct DirtyRect rects[MAX_DIRTY_RECTS];
+        WORD n = 0, k;
+        BOOL hud = FALSE;
+        struct DirtyRect box;
 
-        RestoreDirtyRectFromRoom(&rect);
-        DrawHudIfDirty(&rect);
-        DrawPuckIntersectingRect(&rect);
-        DrawAirHockeyPuckIntersectingRect(&rect);
-        DrawDirtStormIntersectingRect(&rect);
-        DrawRobotsIntersectingRect(&rect);
-        DrawBoltsIntersectingRect(&rect);
-        if (BonusBossExplosionIntersectsRect(&rect)) DrawBossExplosion();
-        if (BonusBossIntersectsRect(&rect)) DrawBonusBoss();
-        DrawGameplayDirtyOverlays(&rect);
+        for (i = 0; i < dirtyRectCount; i++) {
+            struct DirtyRect rect = dirtyRects[i];
+            if (rect.x >= SCREEN_W || rect.y >= SCREEN_H || rect.w <= 0 || rect.h <= 0) continue;
+            if (rect.x + rect.w > SCREEN_W) rect.w = SCREEN_W - rect.x;
+            if (rect.y + rect.h > SCREEN_H) rect.h = SCREEN_H - rect.y;
+            RestoreDirtyRectFromRoom(&rect);
+            if (rect.y < HUD_H) hud = TRUE;
+            rects[n++] = rect;
+        }
+        DrawSetRects(rects, n);
+        if (hud && HudUsesCache()) {
+            UpdateHudCache();
+            for (k = 0; k < n; k++) {
+                WORD y0 = rects[k].y, y1 = rects[k].y + rects[k].h;
+                if (y0 >= HUD_H) continue;
+                if (y1 > HUD_H) y1 = HUD_H;
+                BltBitMap(hudBM, rects[k].x, y0, renderRP.BitMap, rects[k].x, y0,
+                          rects[k].w, y1 - y0, 0xC0, 0xFF, NULL);
+                if (rects[k].x == 0 && y0 == 0 && rects[k].w >= SCREEN_W && y1 >= HUD_H)
+                    hudShownWhole = TRUE;
+            }
+        } else if (hud) {
+            DrawHud();
+        }
+        for (k = 0; k < n; k++) {
+            DrawPuckIntersectingRect(&rects[k]);
+            DrawAirHockeyPuckIntersectingRect(&rects[k]);
+            DrawDirtStormIntersectingRect(&rects[k]);
+        }
+        for (i = humanPlayers; i < robotCount; i++) {
+            GetRobotDirtyBounds(robots[i].px, robots[i].py, i, &box.x, &box.y, &box.w, &box.h);
+            if (DrawHitsRects(&box)) DrawRobotBob(i);
+        }
+        for (i = 0; i < humanPlayers && i < robotCount; i++) {
+            GetRobotDirtyBounds(robots[i].px, robots[i].py, i, &box.x, &box.y, &box.w, &box.h);
+            if (DrawHitsRects(&box)) DrawRobotBob(i);
+        }
+        for (i = 0; i < robotCount; i++)
+            if (playerBolts[i].active && BoltBox(&playerBolts[i], &box) && DrawHitsRects(&box))
+                DrawPlayerBolt(i);
+        for (i = 0; i < MAX_BOSS_BOLTS; i++)
+            if (bossBolts[i].active && BoltBox(&bossBolts[i], &box) && DrawHitsRects(&box))
+                DrawBoltSprite(&bossBolts[i]);
+        for (k = 0; k < n; k++)
+            if (BonusBossExplosionIntersectsRect(&rects[k])) { DrawBossExplosion(); break; }
+        for (k = 0; k < n; k++)
+            if (BonusBossIntersectsRect(&rects[k])) { DrawBonusBoss(); break; }
+        for (k = 0; k < n; k++)
+            if (RoundGoOverlayIntersectsRect(&rects[k])) { DrawRoundStartOverlay(); break; }
+        for (i = 0; i < robotCount; i++)
+            if (GetEmpRobotVisualRect(i, &box) && DrawHitsRects(&box)) DrawEmpRobotVisual(i);
     }
 }
 #endif
