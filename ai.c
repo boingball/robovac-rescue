@@ -38,25 +38,22 @@ static void OrderAiPathDirs(WORD id, WORD curX, WORD curY, WORD targetX, WORD ta
     static const WORD dirX[4] = {1, 0, -1, 0};   /* right, down, left, up */
     static const WORD dirY[4] = {0, 1, 0, -1};
 
-    for (i = 0; i < 4; i++) dirs[i] = i;
+    WORD score[4];
+
+    /* (each direction's score once: it depends only on the direction) */
+    for (i = 0; i < 4; i++) {
+        WORD ax = curX + dirX[i];
+        WORD ay = curY + dirY[i];
+        WORD sc = AbsW(targetX - ax) + AbsW(targetY - ay);
+        dirs[i] = i;
+        if (ax == aiPrevTileX[id] && ay == aiPrevTileY[id]) sc += 8;
+        sc += AiRecentVisitPenalty(id, ax, ay);
+        score[i] = sc;
+    }
 
     for (i = 0; i < 3; i++) {
         for (j = i + 1; j < 4; j++) {
-            WORD ia = dirs[i];
-            WORD ib = dirs[j];
-            WORD ax = curX + dirX[ia];
-            WORD ay = curY + dirY[ia];
-            WORD bx = curX + dirX[ib];
-            WORD by = curY + dirY[ib];
-            WORD scoreA = AbsW(targetX - ax) + AbsW(targetY - ay);
-            WORD scoreB = AbsW(targetX - bx) + AbsW(targetY - by);
-
-            if (ax == aiPrevTileX[id] && ay == aiPrevTileY[id]) scoreA += 8;
-            if (bx == aiPrevTileX[id] && by == aiPrevTileY[id]) scoreB += 8;
-            scoreA += AiRecentVisitPenalty(id, ax, ay);
-            scoreB += AiRecentVisitPenalty(id, bx, by);
-
-            if (scoreB < scoreA) {
+            if (score[dirs[j]] < score[dirs[i]]) {
                 WORD t = dirs[i];
                 dirs[i] = dirs[j];
                 dirs[j] = t;
@@ -74,27 +71,23 @@ static void OrderAiExploreDirs(WORD id, WORD curX, WORD curY, WORD dirs[4])
     static const WORD dirX[4] = {1, 0, -1, 0};   /* right, down, left, up */
     static const WORD dirY[4] = {0, 1, 0, -1};
 
-    for (i = 0; i < 4; i++) dirs[i] = i;
+    WORD score[4];
+
+    /* (each direction's score once: it depends only on the direction) */
+    for (i = 0; i < 4; i++) {
+        WORD ax = curX + dirX[i];
+        WORD ay = curY + dirY[i];
+        WORD sc = 0;
+        dirs[i] = i;
+        if (ax < 0 || ay < 0 || ax >= MAP_W || ay >= MAP_H || !RobotCanPassTile(id, ax, ay) || RobotAtTile(ax, ay, id)) sc += 100;
+        if (ax == aiPrevTileX[id] && ay == aiPrevTileY[id]) sc += 8;
+        sc += AiRecentVisitPenalty(id, ax, ay);
+        score[i] = sc;
+    }
 
     for (i = 0; i < 3; i++) {
         for (j = i + 1; j < 4; j++) {
-            WORD ia = dirs[i];
-            WORD ib = dirs[j];
-            WORD ax = curX + dirX[ia];
-            WORD ay = curY + dirY[ia];
-            WORD bx = curX + dirX[ib];
-            WORD by = curY + dirY[ib];
-            WORD scoreA = 0;
-            WORD scoreB = 0;
-
-            if (ax < 0 || ay < 0 || ax >= MAP_W || ay >= MAP_H || !RobotCanPassTile(id, ax, ay) || RobotAtTile(ax, ay, id)) scoreA += 100;
-            if (bx < 0 || by < 0 || bx >= MAP_W || by >= MAP_H || !RobotCanPassTile(id, bx, by) || RobotAtTile(bx, by, id)) scoreB += 100;
-            if (ax == aiPrevTileX[id] && ay == aiPrevTileY[id]) scoreA += 8;
-            if (bx == aiPrevTileX[id] && by == aiPrevTileY[id]) scoreB += 8;
-            scoreA += AiRecentVisitPenalty(id, ax, ay);
-            scoreB += AiRecentVisitPenalty(id, bx, by);
-
-            if (scoreB < scoreA) {
+            if (score[dirs[j]] < score[dirs[i]]) {
                 WORD t = dirs[i];
                 dirs[i] = dirs[j];
                 dirs[j] = t;
@@ -104,22 +97,116 @@ static void OrderAiExploreDirs(WORD id, WORD curX, WORD curY, WORD dirs[4])
 }
 
 
+/* ---- The AI's breadth-first searches -----------------------------------
+ * The map with a one-tile border, as one row-major array, so a neighbour is
+ * an index plus an offset and the border stops a search without bounds
+ * checks.  Whether a robot may step onto a tile is worked out once a search
+ * (the tiles other robots stand on or are moving to, as RobotAtTile has
+ * them, from one pass over the robots; RobotCanPassTile for the others,
+ * when the search first looks at them): before, every neighbour of every
+ * tile looked at walked all the robots, and with ten of them one search
+ * could cost a 7 MHz 68000 tens of milliseconds.  The searches look at the
+ * tiles in the same order as before, so they find the same paths. */
+#define AI_GW (MAP_W + 2)
+#define AI_GH (MAP_H + 2)
+#define AI_GN (AI_GW * AI_GH)
+#define AI_IDX(x, y) ((WORD)(((y) + 1) * AI_GW + (x) + 1))
+#define AI_TILE_UNKNOWN 0
+#define AI_TILE_OPEN    1
+#define AI_TILE_BLOCKED 2
+#define AI_TILE_SEEN    3
+
+static UBYTE aiGrid[AI_GN];
+static UBYTE aiFirstDir[AI_GN];
+static UWORD aiDist[AI_GN];
+static UWORD aiQueue[AI_GN];
+static UBYTE aiGridX[AI_GN], aiGridY[AI_GN];
+static BOOL aiGridReady = FALSE;
+
+static void AiStartGrid(WORD id)
+{
+    WORD i;
+
+    if (!aiGridReady) {
+        for (i = 0; i < AI_GN; i++) {
+            aiGridX[i] = (UBYTE)(i % AI_GW - 1);
+            aiGridY[i] = (UBYTE)(i / AI_GW - 1);
+        }
+        aiGridReady = TRUE;
+    }
+    memset(aiGrid, AI_TILE_UNKNOWN, sizeof(aiGrid));
+    for (i = 0; i < AI_GW; i++) {
+        aiGrid[i] = AI_TILE_BLOCKED;
+        aiGrid[AI_GN - AI_GW + i] = AI_TILE_BLOCKED;
+    }
+    for (i = 1; i < AI_GH - 1; i++) {
+        aiGrid[i * AI_GW] = AI_TILE_BLOCKED;
+        aiGrid[i * AI_GW + AI_GW - 1] = AI_TILE_BLOCKED;
+    }
+    for (i = 0; i < robotCount; i++) {
+        WORD tx, ty;
+        if (i == id) continue;
+        if (gameState == GAME_MINIGAME_PLAYING && miniGameType == MINIGAME_BUMPER &&
+            bumperEliminated[i]) continue;
+        tx = robots[i].tileX; ty = robots[i].tileY;
+        if (tx >= 0 && ty >= 0 && tx < MAP_W && ty < MAP_H) aiGrid[AI_IDX(tx, ty)] = AI_TILE_BLOCKED;
+        tx = robots[i].targetX; ty = robots[i].targetY;
+        if (tx >= 0 && ty >= 0 && tx < MAP_W && ty < MAP_H) aiGrid[AI_IDX(tx, ty)] = AI_TILE_BLOCKED;
+    }
+}
+
+/* From the robot's tile: with target >= 0 to that tile, else to the nearest
+ * dirt.  Returns the tile reached (an index) or -1; *dir the first step. */
+static WORD AiSearch(WORD id, WORD start, WORD target, const WORD dirs[4], WORD *dir, WORD *dist)
+{
+    static const WORD dirX[4] = {1, 0, -1, 0};   /* right, down, left, up */
+    static const WORD dirY[4] = {0, 1, 0, -1};
+    WORD off[4];
+    WORD head = 0, tail = 0, i;
+
+    for (i = 0; i < 4; i++) off[i] = (WORD)(dirY[dirs[i]] * AI_GW + dirX[dirs[i]]);
+    aiGrid[start] = AI_TILE_SEEN;
+    aiFirstDir[start] = 0xFF;
+    aiDist[start] = 0;
+    aiQueue[tail++] = (UWORD)start;
+
+    while (head < tail) {
+        WORD from = (WORD)aiQueue[head++];
+        UWORD nextDist = (UWORD)(aiDist[from] + 1);
+        UBYTE fromDir = aiFirstDir[from];
+
+        for (i = 0; i < 4; i++) {
+            WORD n = (WORD)(from + off[i]);
+            UBYTE g = aiGrid[n];
+
+            if (g == AI_TILE_UNKNOWN) {
+                g = RobotCanPassTile(id, aiGridX[n], aiGridY[n]) ? AI_TILE_OPEN : AI_TILE_BLOCKED;
+            }
+            if (g != AI_TILE_OPEN) {
+                if (g == AI_TILE_BLOCKED) aiGrid[n] = AI_TILE_BLOCKED;
+                continue;
+            }
+            aiGrid[n] = AI_TILE_SEEN;
+            aiFirstDir[n] = (fromDir == 0xFF) ? (UBYTE)dirs[i] : fromDir;
+            aiDist[n] = nextDist;
+            if (target >= 0 ? (n == target) : (map[aiGridY[n]][aiGridX[n]] == TILE_DIRT)) {
+                *dir = aiFirstDir[n];
+                *dist = (WORD)nextDist;
+                return n;
+            }
+            aiQueue[tail++] = (UWORD)n;
+        }
+    }
+    return -1;
+}
+
+
 static BOOL AiFindNearestReachableDirt(WORD id, WORD *outX, WORD *outY, WORD *outDx, WORD *outDy)
 {
     static const WORD dirX[4] = {1, 0, -1, 0};   /* right, down, left, up */
     static const WORD dirY[4] = {0, 1, 0, -1};
-    WORD queueX[MAP_W * MAP_H];
-    WORD queueY[MAP_W * MAP_H];
-    UBYTE visited[MAP_H][MAP_W];
-    WORD firstDir[MAP_H][MAP_W];
     WORD dirs[4];
-    WORD head = 0;
-    WORD tail = 0;
-    WORD x;
-    WORD y;
-    WORD i;
-    WORD curX;
-    WORD curY;
+    WORD curX, curY, found, dir, dist;
 
     if (outX) *outX = -1;
     if (outY) *outY = -1;
@@ -137,57 +224,15 @@ static BOOL AiFindNearestReachableDirt(WORD id, WORD *outX, WORD *outY, WORD *ou
         return TRUE;
     }
 
-    for (y = 0; y < MAP_H; y++) {
-        for (x = 0; x < MAP_W; x++) {
-            visited[y][x] = FALSE;
-            firstDir[y][x] = -1;
-        }
-    }
-
     OrderAiExploreDirs(id, curX, curY, dirs);
-    visited[curY][curX] = TRUE;
-    queueX[tail] = curX;
-    queueY[tail] = curY;
-    tail++;
-
-    while (head < tail) {
-        WORD fromX = queueX[head];
-        WORD fromY = queueY[head];
-        head++;
-
-        for (i = 0; i < 4; i++) {
-            WORD dir = dirs[i];
-            WORD nx = fromX + dirX[dir];
-            WORD ny = fromY + dirY[dir];
-            WORD stepDir;
-
-            if (nx < 0 || ny < 0 || nx >= MAP_W || ny >= MAP_H) continue;
-            if (visited[ny][nx]) continue;
-            if (!RobotCanPassTile(id, nx, ny)) continue;
-            if (RobotAtTile(nx, ny, id)) continue;
-
-            stepDir = firstDir[fromY][fromX];
-            if (stepDir < 0) stepDir = dir;
-            visited[ny][nx] = TRUE;
-            firstDir[ny][nx] = stepDir;
-
-            if (map[ny][nx] == TILE_DIRT) {
-                if (outX) *outX = nx;
-                if (outY) *outY = ny;
-                if (outDx) *outDx = dirX[stepDir];
-                if (outDy) *outDy = dirY[stepDir];
-                return TRUE;
-            }
-
-            if (tail < MAP_W * MAP_H) {
-                queueX[tail] = nx;
-                queueY[tail] = ny;
-                tail++;
-            }
-        }
-    }
-
-    return FALSE;
+    AiStartGrid(id);
+    found = AiSearch(id, AI_IDX(curX, curY), -1, dirs, &dir, &dist);
+    if (found < 0) return FALSE;
+    if (outX) *outX = aiGridX[found];
+    if (outY) *outY = aiGridY[found];
+    if (outDx) *outDx = dirX[dir];
+    if (outDy) *outDy = dirY[dir];
+    return TRUE;
 }
 
 
@@ -195,18 +240,8 @@ static BOOL AiFindPathStep(WORD id, WORD targetX, WORD targetY, WORD *outDx, WOR
 {
     static const WORD dirX[4] = {1, 0, -1, 0};   /* right, down, left, up */
     static const WORD dirY[4] = {0, 1, 0, -1};
-    WORD queueX[MAP_W * MAP_H];
-    WORD queueY[MAP_W * MAP_H];
-    WORD dist[MAP_H][MAP_W];
-    WORD firstDir[MAP_H][MAP_W];
     WORD dirs[4];
-    WORD head = 0;
-    WORD tail = 0;
-    WORD x;
-    WORD y;
-    WORD i;
-    WORD curX;
-    WORD curY;
+    WORD curX, curY, dir, dist;
 
     if (outDx) *outDx = 0;
     if (outDy) *outDy = 0;
@@ -220,58 +255,15 @@ static BOOL AiFindPathStep(WORD id, WORD targetX, WORD targetY, WORD *outDx, WOR
         if (outDist) *outDist = 0;
         return TRUE;
     }
-
-    for (y = 0; y < MAP_H; y++) {
-        for (x = 0; x < MAP_W; x++) {
-            dist[y][x] = 32767;
-            firstDir[y][x] = -1;
-        }
-    }
+    if (curX < 0 || curY < 0 || curX >= MAP_W || curY >= MAP_H) return FALSE;
 
     OrderAiPathDirs(id, curX, curY, targetX, targetY, dirs);
-    dist[curY][curX] = 0;
-    queueX[tail] = curX;
-    queueY[tail] = curY;
-    tail++;
-
-    while (head < tail) {
-        WORD fromX = queueX[head];
-        WORD fromY = queueY[head];
-        WORD nextDist = dist[fromY][fromX] + 1;
-        head++;
-
-        for (i = 0; i < 4; i++) {
-            WORD dir = dirs[i];
-            WORD nx = fromX + dirX[dir];
-            WORD ny = fromY + dirY[dir];
-            WORD stepDir;
-
-            if (nx < 0 || ny < 0 || nx >= MAP_W || ny >= MAP_H) continue;
-            if (dist[ny][nx] != 32767) continue;
-            if (!RobotCanPassTile(id, nx, ny)) continue;
-            if (RobotAtTile(nx, ny, id)) continue;
-
-            stepDir = firstDir[fromY][fromX];
-            if (stepDir < 0) stepDir = dir;
-            dist[ny][nx] = nextDist;
-            firstDir[ny][nx] = stepDir;
-
-            if (nx == targetX && ny == targetY) {
-                if (outDx) *outDx = dirX[stepDir];
-                if (outDy) *outDy = dirY[stepDir];
-                if (outDist) *outDist = nextDist;
-                return TRUE;
-            }
-
-            if (tail < MAP_W * MAP_H) {
-                queueX[tail] = nx;
-                queueY[tail] = ny;
-                tail++;
-            }
-        }
-    }
-
-    return FALSE;
+    AiStartGrid(id);
+    if (AiSearch(id, AI_IDX(curX, curY), AI_IDX(targetX, targetY), dirs, &dir, &dist) < 0) return FALSE;
+    if (outDx) *outDx = dirX[dir];
+    if (outDy) *outDy = dirY[dir];
+    if (outDist) *outDist = dist;
+    return TRUE;
 }
 
 

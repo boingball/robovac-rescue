@@ -1,4 +1,6 @@
 #include "robovac.h"
+#include <exec/interrupts.h>
+#include <hardware/intbits.h>
 #include "ilbm.c"
 
 #include "game.c"
@@ -941,6 +943,11 @@ static void CloseGameScreen(void)
     }
     roomRP.BitMap = NULL;
 
+    if (hudBM) {
+        FreeBitMap(hudBM);
+        hudBM = NULL;
+    }
+
     if (renderBM) {
         FreeBitMap(renderBM);
         renderBM = NULL;
@@ -959,9 +966,47 @@ static void CloseGameScreen(void)
 }
 
 
+/* Vertical blanks, counted by an interrupt server: how many 50ths of a
+ * second each frame took, so the game keeps its speed when a frame takes
+ * longer than one (an unexpanded A500 or A1200 in a busy room). */
+static volatile ULONG vblankCount = 0;
+static struct Interrupt vblankServer;
+static BOOL vblankServerAdded = FALSE;
+
+static ULONG VBlankServerCode(void)
+{
+    vblankCount++;
+    return 0;                   /* Z set: let the other servers run too */
+}
+
+static void AddVBlankServer(void)
+{
+    vblankServer.is_Node.ln_Type = NT_INTERRUPT;
+    vblankServer.is_Node.ln_Pri = -60;
+    vblankServer.is_Node.ln_Name = (char *)"RoboVac Rescue";
+    vblankServer.is_Data = NULL;
+    vblankServer.is_Code = (void (*)(void))VBlankServerCode;
+    AddIntServer(INTB_VERTB, &vblankServer);
+    vblankServerAdded = TRUE;
+}
+
+static void RemVBlankServer(void)
+{
+    if (vblankServerAdded) RemIntServer(INTB_VERTB, &vblankServer);
+    vblankServerAdded = FALSE;
+}
+
+/* Game steps a frame: one per 50th of a second that passed while playing
+ * (up to four, beyond which the game slows rather than jumps); one a frame
+ * on the menus.  On a 60 Hz screen five steps go to every six frames, so
+ * the game keeps to PAL time, as before. */
+#define MAX_STEPS_A_FRAME 4
+
 int main(int argc, char **argv)
 {
     WORD ntscFrame = 0;
+    ULONG lastVblank;
+    WORD stepTime = 0;
 
     printf("RoboVac Rescue 1.0 starting...\n");
     ReadOptions(argc, argv);
@@ -976,7 +1021,12 @@ int main(int argc, char **argv)
         PrepareTitlePresentation();
     }
 
+    AddVBlankServer();
+    lastVblank = vblankCount;
+
     while (running) {
+        ULONG nowVblank;
+        WORD steps, k;
         PollWindowMessages();
         PollJoysticks();
 
@@ -990,15 +1040,46 @@ int main(int argc, char **argv)
             titleIdleTicks = 0;
         }
 
-        /* On a 60 Hz screen, one frame in six holds the game still, so it
-         * runs at the speed it was made for (counted in PAL frames). */
-        if (displayHz == 60 && ++ntscFrame >= 6) ntscFrame = 0;
-        else StepGame();
+        nowVblank = vblankCount;
+        if (IsArenaPlaying()) {
+            ULONG gone = nowVblank - lastVblank;
+            if (gone > MAX_STEPS_A_FRAME + 1) gone = MAX_STEPS_A_FRAME + 1;
+            stepTime = (WORD)(stepTime + gone * (displayHz == 60 ? 5 : 6));
+            steps = (WORD)(stepTime / 6);
+            stepTime = (WORD)(stepTime % 6);
+            if (steps > MAX_STEPS_A_FRAME) {
+                steps = MAX_STEPS_A_FRAME;
+                stepTime = 0;
+            }
+        } else {
+            /* On a 60 Hz screen, one frame in six holds the game still, so
+             * it runs at the speed it was made for (counted in PAL frames). */
+            steps = (displayHz == 60 && ++ntscFrame >= 6) ? 0 : 1;
+            if (!steps) ntscFrame = 0;
+            stepTime = 0;
+        }
+        lastVblank = nowVblank;
+        for (k = 0; k < steps; k++) {
+            dirtyKeepRects = k > 0 ? TRUE : FALSE;
+            dirtyMoreSteps = k < steps - 1 ? TRUE : FALSE;
+            StepGame();
+            if (!IsArenaPlaying()) break;
+        }
+        dirtyKeepRects = FALSE;
+        dirtyMoreSteps = FALSE;
+        if (steps == 0 && IsArenaPlaying()) {
+            /* nothing moved: the picture on screen is still right */
+            WaitTOF();
+            ServiceTitleMusicForState();
+            continue;
+        }
         DrawFrame();
         WaitTOF();
         PresentFrame();
         ServiceTitleMusicForState();
     }
+
+    RemVBlankServer();
 
     CloseGameScreen();
 
