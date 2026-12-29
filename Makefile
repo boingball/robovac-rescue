@@ -13,7 +13,7 @@ SRC=robovac.c
 # robovac.h) so the compiler is only ever invoked on robovac.c itself, but
 # every file below still needs to be listed here so `make` rebuilds when
 # any of them change.
-SOURCES=robovac.c robovac.h ilbm.c game.c ai.c render.c audio.c minigames.c network.c
+SOURCES=robovac.c robovac.h native_screen.h ilbm.c game.c ai.c render.c audio.c minigames.c network.c
 
 RELEASE_ROOT ?= release
 RELEASE_NAME ?= RoboVac-Rescue
