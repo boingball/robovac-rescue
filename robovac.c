@@ -2,6 +2,7 @@
 #include <exec/interrupts.h>
 #include <hardware/intbits.h>
 #include "ilbm.c"
+#include "native_screen.h"
 
 #include "game.c"
 #include "ai.c"
@@ -691,7 +692,7 @@ static void DrainWindowMessages(void)
  * Version and options
  * ------------------------------------------------------------------------- */
 
-static const char versionTag[] __attribute__((used)) = "$VER: RoboVac Rescue 1.0 (13.12.2026)";
+static const char versionTag[] __attribute__((used)) = "$VER: RoboVac Rescue 1.0.1 (29.12.2026)";
 
 /* The screen's refresh: 50 on a PAL screen, 60 on NTSC. The game's timing
  * (movement, timers, countdowns) is counted in PAL frames, so on a 60 Hz
@@ -762,26 +763,29 @@ static void ReadOptions(int argc, char **argv)
 
 static BOOL OpenGameScreen(void)
 {
-    /* The game is 320 x 256: a PAL screen. An NTSC Amiga's own screens show
-     * 200 lines, so ask it for a PAL screen when its graphics offer one (an
-     * ECS or AGA machine with the PAL monitor); otherwise the bottom of the
-     * screen stays out of sight. */
-    ULONG displayID = INVALID_ID;
-    if (!(GfxBase->DisplayFlags & PAL) &&
-        ModeNotAvailable(PAL_MONITOR_ID | LORES_KEY) == 0)
-        displayID = PAL_MONITOR_ID | LORES_KEY;
+    /* The game is 320 x 256: ask for PAL low-res by name when there is one
+     * (an NTSC Amiga's own screens show 200 lines; on an ECS or AGA machine
+     * with the PAL monitor it can still have all 256), otherwise the
+     * machine's own low-res. Always name a mode: with none, a screen
+     * promoter sees $FFFFFFFF and may move the game to a graphics card. */
+    struct TagItem tags[] = {
+        { SA_DisplayID, LORES_KEY },
+        { SA_Width,     SCREEN_W },
+        { SA_Height,    SCREEN_H },
+        { SA_Depth,     DEPTH },
+        { SA_Type,      CUSTOMSCREEN },
+        { SA_Title,     (ULONG)"RoboVac Rescue" },
+        { SA_ShowTitle, FALSE },
+        { TAG_END, 0 }
+    };
+    if (ModeNotAvailable(PAL_MONITOR_ID | LORES_KEY) == 0)
+        tags[0].ti_Data = PAL_MONITOR_ID | LORES_KEY;
 
-    scr = OpenScreenTags(NULL,
-        displayID != INVALID_ID ? SA_DisplayID : TAG_IGNORE, displayID,
-        SA_Width,       SCREEN_W,
-        SA_Height,      SCREEN_H,
-        SA_Depth,       DEPTH,
-        SA_Title,       (ULONG)"RoboVac Rescue",
-        SA_ShowTitle,   FALSE,
-        TAG_END);
+    scr = native_open(tags, SCREEN_W, SCREEN_H, DEPTH);
 
     if (!scr) {
         printf("Could not open custom screen\n");
+        native_explain("RoboVac Rescue");
         return FALSE;
     }
 
@@ -814,7 +818,7 @@ static BOOL OpenGameScreen(void)
                            scr->RastPort.BitMap);
     if (!renderBM) {
         printf("Could not allocate render bitmap\n");
-        CloseScreen(scr);
+        native_close(scr);
         scr = NULL;
         return FALSE;
     }
@@ -827,7 +831,7 @@ static BOOL OpenGameScreen(void)
         FreeBitMap(renderBM);
         renderBM = NULL;
         renderRP.BitMap = NULL;
-        CloseScreen(scr);
+        native_close(scr);
         scr = NULL;
         return FALSE;
     }
@@ -850,7 +854,7 @@ static BOOL OpenGameScreen(void)
         FreeBitMap(renderBM);
         renderBM = NULL;
         renderRP.BitMap = NULL;
-        CloseScreen(scr);
+        native_close(scr);
         scr = NULL;
         return FALSE;
     }
@@ -955,7 +959,7 @@ static void CloseGameScreen(void)
     renderRP.BitMap = NULL;
 
     if (scr) {
-        CloseScreen(scr);
+        native_close(scr);
         scr = NULL;
     }
 
@@ -1008,7 +1012,7 @@ int main(int argc, char **argv)
     ULONG lastVblank;
     WORD stepTime = 0;
 
-    printf("RoboVac Rescue 1.0 starting...\n");
+    printf("RoboVac Rescue 1.0.1 starting...\n");
     ReadOptions(argc, argv);
     SeedRandom();
 
