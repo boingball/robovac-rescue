@@ -1116,7 +1116,7 @@ static BOOL InitTileCache(void)
 {
     UBYTE i;
     tileCacheBM = AllocBitMap(TILE_SIZE * TILE_CACHE_COUNT, TILE_SIZE, DEPTH,
-                              BMF_CLEAR | BMF_DISPLAYABLE, scr->RastPort.BitMap);
+                              BMF_CLEAR | BMF_DISPLAYABLE, PICTURE_FRIEND);
     if (!tileCacheBM) {
         printf("Could not allocate tile cache bitmap\n");
         return FALSE;
@@ -1508,6 +1508,11 @@ static void DisableTitleCopperGradient(BOOL reloadPalette)
     BOOL detached = FALSE;
 
     if (!scr || !titleCopperActive) return;
+    if (card.screen) {
+        card.sky_on = 0; card.all = 1; titleCopperActive = FALSE;
+        if (reloadPalette) { LoadRGB4(&scr->ViewPort, palette, 32); ForceGameplayFullPresent(); }
+        return;
+    }
 
     viewPort = win ? ViewPortAddress(win) : &scr->ViewPort;
     Forbid();
@@ -1529,6 +1534,15 @@ static void DisableTitleCopperGradient(BOOL reloadPalette)
 }
 
 
+/* A band's grey, down to black in the middle and up again */
+static UWORD TitleBandColour(WORD band)
+{
+    WORD half = TITLE_COPPER_BANDS / 2;
+    WORD level = band < half ? 12 - (12 * band) / (half - 1) : (15 * (band - half)) / (half - 1);
+    return (UWORD)((level << 8) | (level << 4) | level);
+}
+
+
 static BOOL EnableTitleCopperGradient(void)
 {
     struct ViewPort *viewPort;
@@ -1542,6 +1556,17 @@ static BOOL EnableTitleCopperGradient(void)
 
     if (!scr) return FALSE;
     if (titleCopperActive) return TRUE;
+    if (card.screen) {                           /* a pen for each band */
+        for (band = 0; band < TITLE_COPPER_BANDS; band++) {
+            UWORD c = TitleBandColour(band);
+            SetRGB4(&scr->ViewPort, 64 + band, c >> 8, (c >> 4) & 15, c & 15);
+        }
+        for (band = 0; band < SCREEN_H; band++)
+            card.row_pen[band] = (UBYTE)(band < top ? TITLE_COPPER_PEN : 64 + ((LONG)(band - top) * TITLE_COPPER_BANDS) / height);
+        card.sky_pen = TITLE_COPPER_PEN; card.sky_on = 1; card.all = 1;
+        titleCopperActive = TRUE;
+        return TRUE;
+    }
 
     if (!titleUCopList) {
         titleUCopList = (struct UCopList *)AllocMem(sizeof(struct UCopList), MEMF_PUBLIC | MEMF_CLEAR);
@@ -1551,26 +1576,8 @@ static BOOL EnableTitleCopperGradient(void)
 
         for (band = 0; band < TITLE_COPPER_BANDS; band++) {
             WORD y = top + ((band * height) / TITLE_COPPER_BANDS);
-            WORD r;
-            WORD g;
-            WORD b;
-            UWORD color;
-
-            if (band < (TITLE_COPPER_BANDS / 2)) {
-                WORD level = 12 - ((12 * band) / ((TITLE_COPPER_BANDS / 2) - 1));
-                r = level;
-                g = level;
-                b = level;
-            } else {
-                WORD level = (15 * (band - (TITLE_COPPER_BANDS / 2))) / ((TITLE_COPPER_BANDS / 2) - 1);
-                r = level;
-                g = level;
-                b = level;
-            }
-
-            color = (UWORD)((r << 8) | (g << 4) | b);
             CWAIT(titleUCopList, y, 0);
-            CMOVE(titleUCopList, custom.color[TITLE_COPPER_PEN], color);
+            CMOVE(titleUCopList, custom.color[TITLE_COPPER_PEN], TitleBandColour(band));
         }
 
         CEND(titleUCopList);
@@ -1960,7 +1967,7 @@ static BOOL LoadIntroTitleImage(void)
     }
 
     introTitleBM = AllocBitMap(introTitleW, introTitleH, DEPTH,
-                               BMF_CLEAR | BMF_DISPLAYABLE, scr->RastPort.BitMap);
+                               BMF_CLEAR | BMF_DISPLAYABLE, PICTURE_FRIEND);
     if (!introTitleBM) {
         FreePicture(dto);
         introTitleW = 0;
@@ -2195,9 +2202,9 @@ static BOOL BuildBoltCache(void)
     if (!robotCacheBM) return FALSE;
 
     boltCacheBM = AllocBitMap(cacheW, ROBOT_H, DEPTH,
-                              BMF_CLEAR | BMF_DISPLAYABLE, scr->RastPort.BitMap);
+                              BMF_CLEAR | BMF_DISPLAYABLE, PICTURE_FRIEND);
     boltMaskBM = AllocBitMap(cacheW, ROBOT_H, 1,
-                             BMF_CLEAR | BMF_DISPLAYABLE, scr->RastPort.BitMap);
+                             BMF_CLEAR | BMF_DISPLAYABLE, PICTURE_FRIEND);
 
     if (!boltCacheBM || !boltMaskBM) {
         FreeBoltCache();
@@ -2247,9 +2254,9 @@ static BOOL BuildRobotScaledCache(void)
     if (!robotCacheBM || !robotMaskBM) return FALSE;
 
     robotScaledCacheBM = AllocBitMap(cacheW, ROBOT_SCALE2_H, DEPTH,
-                                     BMF_CLEAR | BMF_DISPLAYABLE, scr->RastPort.BitMap);
+                                     BMF_CLEAR | BMF_DISPLAYABLE, PICTURE_FRIEND);
     robotScaledMaskBM = AllocBitMap(cacheW, ROBOT_SCALE2_H, 1,
-                                    BMF_CLEAR | BMF_DISPLAYABLE, scr->RastPort.BitMap);
+                                    BMF_CLEAR | BMF_DISPLAYABLE, PICTURE_FRIEND);
 
     if (!robotScaledCacheBM || !robotScaledMaskBM) {
         FreeRobotScaledCache();
@@ -2353,7 +2360,7 @@ static BOOL AllocTitleStaticCache(void)
 
     titleStaticBM = AllocBitMap(SCREEN_W, SCREEN_H, DEPTH,
                                 BMF_CLEAR | BMF_DISPLAYABLE,
-                                scr->RastPort.BitMap);
+                                PICTURE_FRIEND);
     if (!titleStaticBM) {
         if (!titleStaticCacheAllocFailedLogged) {
             printf("Could not allocate title static cache; direct title rendering fallback enabled\n");
@@ -2377,9 +2384,9 @@ static BOOL AllocTitleCarouselCache(WORD frameCount)
     WORD cacheW = TITLE_ROT_W * frameCount * ROBOT_VARIANTS;
 
     titleCarouselBM = AllocBitMap(cacheW, TITLE_ROT_H, DEPTH,
-                                  BMF_CLEAR | BMF_DISPLAYABLE, scr->RastPort.BitMap);
+                                  BMF_CLEAR | BMF_DISPLAYABLE, PICTURE_FRIEND);
     titleCarouselMaskBM = AllocBitMap(cacheW, TITLE_ROT_H, 1,
-                                      BMF_CLEAR | BMF_DISPLAYABLE, scr->RastPort.BitMap);
+                                      BMF_CLEAR | BMF_DISPLAYABLE, PICTURE_FRIEND);
 
     if (!titleCarouselBM || !titleCarouselMaskBM) {
         FreeTitleCarouselCache();
@@ -2549,9 +2556,9 @@ static BOOL InitRobotBobs(void)
 {
 
     robotCacheBM = AllocBitMap(ROBOT_W * SPR_STATE_COUNT * ROBOT_VARIANTS, ROBOT_H, DEPTH,
-                               BMF_CLEAR | BMF_DISPLAYABLE, scr->RastPort.BitMap);
+                               BMF_CLEAR | BMF_DISPLAYABLE, PICTURE_FRIEND);
     robotMaskBM = AllocBitMap(ROBOT_W * SPR_STATE_COUNT * ROBOT_VARIANTS, ROBOT_H, 1,
-                              BMF_CLEAR | BMF_DISPLAYABLE, scr->RastPort.BitMap);
+                              BMF_CLEAR | BMF_DISPLAYABLE, PICTURE_FRIEND);
 
     if (!robotCacheBM || !robotMaskBM) {
         printf("Could not allocate robot BOB cache/mask\n");
@@ -2727,11 +2734,11 @@ static BOOL BuildSpeedTrailCache(void)
     speedTrailBM = AllocBitMap(SPEED_TRAIL_W * SPEED_TRAIL_FRAME_COUNT,
                                SPEED_TRAIL_H, DEPTH,
                                BMF_CLEAR | BMF_DISPLAYABLE,
-                               scr->RastPort.BitMap);
+                               PICTURE_FRIEND);
     speedTrailMaskBM = AllocBitMap(SPEED_TRAIL_W * SPEED_TRAIL_FRAME_COUNT,
                                    SPEED_TRAIL_H, 1,
                                    BMF_CLEAR | BMF_DISPLAYABLE,
-                                   scr->RastPort.BitMap);
+                                   PICTURE_FRIEND);
     if (!speedTrailBM || !speedTrailMaskBM) {
         FreeSpeedTrailCache();
         return FALSE;
@@ -2798,9 +2805,9 @@ static BOOL BuildPuckCache(void)
     WORD y;
 
     puckBM = AllocBitMap(PUCK_W, PUCK_H, DEPTH,
-                         BMF_CLEAR | BMF_DISPLAYABLE, scr->RastPort.BitMap);
+                         BMF_CLEAR | BMF_DISPLAYABLE, PICTURE_FRIEND);
     puckMaskBM = AllocBitMap(PUCK_W, PUCK_H, 1,
-                             BMF_CLEAR | BMF_DISPLAYABLE, scr->RastPort.BitMap);
+                             BMF_CLEAR | BMF_DISPLAYABLE, PICTURE_FRIEND);
     if (!puckBM || !puckMaskBM) {
         FreePuckCache();
         return FALSE;
@@ -3356,10 +3363,10 @@ static BOOL BuildBonusBossCache(void)
 
     bonusBossCacheBM = AllocBitMap(bossW, bossH, DEPTH,
                                    BMF_CLEAR | BMF_DISPLAYABLE,
-                                   scr ? scr->RastPort.BitMap : NULL);
+                                   PICTURE_FRIEND);
     bonusBossCacheMaskBM = AllocBitMap(bossW, bossH, 1,
                                        BMF_CLEAR | BMF_DISPLAYABLE,
-                                       scr ? scr->RastPort.BitMap : NULL);
+                                       PICTURE_FRIEND);
 
     if (!bonusBossCacheBM || !bonusBossCacheMaskBM) {
         FreeBonusBossCache();
@@ -3575,7 +3582,7 @@ static BOOL InitRoundStartOverlayCache(void)
     roundOverlayBM = AllocBitMap(ROUND_START_OVERLAY_W * ROUND_START_OVERLAY_COUNT,
                                  ROUND_START_OVERLAY_H, DEPTH,
                                  BMF_CLEAR | BMF_DISPLAYABLE,
-                                 scr ? scr->RastPort.BitMap : NULL);
+                                 PICTURE_FRIEND);
     if (!roundOverlayBM) return FALSE;
 
     InitRastPort(&roundOverlayRP);
@@ -3742,6 +3749,7 @@ static BOOL BuildTitleStaticCache(void)
         MiniTextCentered(&renderRP, 134, "EMP/DIRT NEED 5 15 30", 14, 2);
         snprintf(b, sizeof(b), "SPEED 4 %s", gameSpeedNames[gameSpeed]);
         MiniTextCentered(&renderRP, 62, b, 13, 2);
+        MiniTextCentered(&renderRP, 76, "BOINGBALL.UK", 12, 1);
     } else {
         SetAPen(&renderRP, 0);
         RectFill(&renderRP, 0, TITLE_DIRTY_TOP, SCREEN_W - 1, SCREEN_H - 1);
@@ -5231,8 +5239,19 @@ static void DrawFrame(void)
 }
 
 
+/* The lines y to y + h - 1, on a graphics card's screen */
+static BOOL PresentOnCard(WORD y, WORD h)
+{
+    if (!card.screen) return FALSE;
+    WaitBlit();
+    card_show(renderBM, y, y + h);
+    return TRUE;
+}
+
+
 static void PresentFullFrame(void)
 {
+    if (PresentOnCard(0, SCREEN_H)) return;
     BltBitMap(renderBM, 0, 0,
               scr->RastPort.BitMap, 0, 0,
               SCREEN_W, SCREEN_H,
@@ -5277,6 +5296,15 @@ static void PresentDirtyGameplayRects(void)
 {
     WORD i;
 
+    if (card.screen) {                           /* only the lines they're on */
+        WORD top = SCREEN_H, bottom = 0;
+        for (i = 0; i < dirtyRectCount; i++) {
+            if (dirtyRects[i].y < top) top = dirtyRects[i].y;
+            if (dirtyRects[i].y + dirtyRects[i].h > bottom) bottom = dirtyRects[i].y + dirtyRects[i].h;
+        }
+        PresentOnCard(top, bottom - top);
+        return;
+    }
     for (i = 0; i < dirtyRectCount; i++) {
         struct DirtyRect rect = dirtyRects[i];
         if (rect.x >= SCREEN_W || rect.y >= SCREEN_H || rect.w <= 0 || rect.h <= 0) continue;
@@ -5335,6 +5363,7 @@ static void PresentFrame(void)
 
     if (gameState == GAME_TITLE && !titleFullPresentPending && titleFullPresentFrames <= 0) {
         dirtyTop = (aiSelectMenuOpen || aiDifficultyMenuOpen) ? TITLE_MENU_DIRTY_TOP : TITLE_DIRTY_TOP;
+        if (PresentOnCard(dirtyTop, SCREEN_H - dirtyTop)) return;
         BltBitMap(renderBM, 0, dirtyTop,
                   scr->RastPort.BitMap, 0, dirtyTop,
                   SCREEN_W, SCREEN_H - dirtyTop,
