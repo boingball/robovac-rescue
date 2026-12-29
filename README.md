@@ -18,6 +18,8 @@ From the Shell, after the program's name (`robovac SPEED=HIGH BIGHEAD`), or as T
 - `SPEED=LOW`, `SPEED=NORMAL` or `SPEED=HIGH`: the game speed to start with (`4` on the title screen still cycles it).
 - `BATTERY=EASY`, `BATTERY=NORMAL` or `BATTERY=HARD`: how long a charge lasts (as `E`, `S` and `H` on the title screen).
 - `BIGHEAD`: big hoovers from the start (`G` toggles it in play).
+- `NATIVE`: always the Amiga's own display. `RTG`: always the graphics card. With neither, the game opens on the card if Workbench is on one (Picasso96 or CyberGraphX, a PiStorm's included) and the card is fast enough. Kickstart 3.0 or later.
+- `NOBRAND`: skips the boingball.uk screen.
 
 ## Controls
 

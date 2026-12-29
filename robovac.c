@@ -3,6 +3,10 @@
 #include <hardware/intbits.h>
 #include "ilbm.c"
 #include "native_screen.h"
+#include "brand_show.h"
+/* The game draws with the blitter: its pictures are always in the Amiga's
+ * own planes, whatever the screen is on. */
+#define PICTURE_FRIEND (scr && !card.screen ? scr->RastPort.BitMap : NULL)
 
 #include "game.c"
 #include "ai.c"
@@ -692,7 +696,7 @@ static void DrainWindowMessages(void)
  * Version and options
  * ------------------------------------------------------------------------- */
 
-static const char versionTag[] __attribute__((used)) = "$VER: RoboVac Rescue 1.0.1 (29.12.2026)";
+static const char versionTag[] __attribute__((used)) = "$VER: RoboVac Rescue 1.1 (29.12.2026)";
 
 /* The screen's refresh: 50 on a PAL screen, 60 on NTSC. The game's timing
  * (movement, timers, countdowns) is counted in PAL frames, so on a 60 Hz
@@ -710,8 +714,9 @@ static BOOL WordIs(const char *word, const char *name)
 }
 
 /* One option word, from the Shell or a ToolType: SPEED=LOW|NORMAL|HIGH,
- * BATTERY=EASY|NORMAL|HARD, BIGHEAD. Anything else (a ToolType in
+ * BATTERY=EASY|NORMAL|HARD, BIGHEAD, NATIVE, RTG, NOBRAND. Anything else (a ToolType in
  * brackets, switched off) is ignored. */
+static BOOL showBrand = TRUE;
 static void ApplyOption(const char *word)
 {
     if (!word) return;
@@ -722,6 +727,8 @@ static void ApplyOption(const char *word)
     else if (WordIs(word, "BATTERY=NORMAL")) { maxBattery = 55; batteryCostPerMove = 2; }
     else if (WordIs(word, "BATTERY=HARD")) { maxBattery = 36; batteryCostPerMove = 3; }
     else if (WordIs(word, "BIGHEAD")) bigHeadMode = TRUE;
+    else if (WordIs(word, "NOBRAND")) showBrand = FALSE;
+    else card_option(word);             /* NATIVE or RTG */
 }
 
 extern struct WBStartup *_WBenchMsg;
@@ -761,6 +768,32 @@ static void ReadOptions(int argc, char **argv)
  * Screen/window setup
  * ------------------------------------------------------------------------- */
 
+static void CloseScreenOf(struct Screen *s)
+{
+    if (card.screen) card_close();
+    else native_close(s);
+}
+
+/* The boingball.uk screen: its picture is only in memory while it shows. */
+static void ShowBrand(void)
+{
+    BPTR fh;
+    LONG size;
+    UBYTE *all;
+
+    if (!showBrand || !(fh = Open((STRPTR)"PROGDIR:tiles/boingball.dat", MODE_OLDFILE))) return;
+    Seek(fh, 0, OFFSET_END);
+    size = Seek(fh, 0, OFFSET_BEGINNING);
+    all = size > (BRAND_PENS + BRAND_LINES) * 4 ? AllocMem(size, MEMF_ANY) : NULL;
+    if (all) {
+        const uint32_t *pal = (const uint32_t *)all;
+        if (Read(fh, all, size) == size)
+            brand_show("RoboVac Rescue", pal, pal + BRAND_PENS, (const uint8_t *)(pal + BRAND_PENS + BRAND_LINES));
+        FreeMem(all, size);
+    }
+    Close(fh);
+}
+
 static BOOL OpenGameScreen(void)
 {
     /* The game is 320 x 256: ask for PAL low-res by name when there is one
@@ -781,7 +814,8 @@ static BOOL OpenGameScreen(void)
     if (ModeNotAvailable(PAL_MONITOR_ID | LORES_KEY) == 0)
         tags[0].ti_Data = PAL_MONITOR_ID | LORES_KEY;
 
-    scr = native_open(tags, SCREEN_W, SCREEN_H, DEPTH);
+    if (card_wanted()) scr = card_open(SCREEN_W, SCREEN_H, "RoboVac Rescue");
+    if (!scr) scr = native_open(tags, SCREEN_W, SCREEN_H, DEPTH);
 
     if (!scr) {
         printf("Could not open custom screen\n");
@@ -791,7 +825,7 @@ static BOOL OpenGameScreen(void)
 
     {
         ULONG monitor = GetVPModeID(&scr->ViewPort) & MONITOR_ID_MASK;
-        BOOL pal = monitor == PAL_MONITOR_ID ||
+        BOOL pal = card.screen ? (GfxBase->DisplayFlags & PAL) != 0 : monitor == PAL_MONITOR_ID ||
                    (monitor == DEFAULT_MONITOR_ID && (GfxBase->DisplayFlags & PAL));
         displayHz = pal ? 50 : 60;
         if (!pal) printf("NTSC screen: 60 Hz, the game kept to PAL time; the bottom 56 lines may be out of sight\n");
@@ -803,7 +837,7 @@ static BOOL OpenGameScreen(void)
      * than leave a black screen. */
     SetAPen(&scr->RastPort, 13);
     SetDrMd(&scr->RastPort, JAM1);
-    Move(&scr->RastPort, (SCREEN_W - 10 * 8) / 2, SCREEN_H / 2);
+    Move(&scr->RastPort, (scr->Width - 10 * 8) / 2, scr->Height / 2);
     Text(&scr->RastPort, "LOADING...", 10);
 
     InitTitleEffectQuality();
@@ -815,23 +849,23 @@ static BOOL OpenGameScreen(void)
 
     renderBM = AllocBitMap(SCREEN_W, SCREEN_H, DEPTH,
                            BMF_CLEAR | BMF_DISPLAYABLE,
-                           scr->RastPort.BitMap);
+                           PICTURE_FRIEND);
     if (!renderBM) {
         printf("Could not allocate render bitmap\n");
-        native_close(scr);
+        CloseScreenOf(scr);
         scr = NULL;
         return FALSE;
     }
 
     roomBM = AllocBitMap(SCREEN_W, SCREEN_H, DEPTH,
                          BMF_CLEAR | BMF_DISPLAYABLE,
-                         scr->RastPort.BitMap);
+                         PICTURE_FRIEND);
     if (!roomBM) {
         printf("Could not allocate room bitmap\n");
         FreeBitMap(renderBM);
         renderBM = NULL;
         renderRP.BitMap = NULL;
-        native_close(scr);
+        CloseScreenOf(scr);
         scr = NULL;
         return FALSE;
     }
@@ -854,7 +888,7 @@ static BOOL OpenGameScreen(void)
         FreeBitMap(renderBM);
         renderBM = NULL;
         renderRP.BitMap = NULL;
-        native_close(scr);
+        CloseScreenOf(scr);
         scr = NULL;
         return FALSE;
     }
@@ -881,8 +915,8 @@ static BOOL OpenGameScreen(void)
         WA_CustomScreen, (ULONG)scr,
         WA_Left,         0,
         WA_Top,          0,
-        WA_Width,        SCREEN_W,
-        WA_Height,       SCREEN_H,
+        WA_Width,        scr->Width,
+        WA_Height,       scr->Height,
         WA_Backdrop,     TRUE,
         WA_Borderless,   TRUE,
         WA_Activate,     TRUE,
@@ -959,7 +993,7 @@ static void CloseGameScreen(void)
     renderRP.BitMap = NULL;
 
     if (scr) {
-        native_close(scr);
+        CloseScreenOf(scr);
         scr = NULL;
     }
 
@@ -1012,9 +1046,10 @@ int main(int argc, char **argv)
     ULONG lastVblank;
     WORD stepTime = 0;
 
-    printf("RoboVac Rescue 1.0.1 starting...\n");
+    printf("RoboVac Rescue 1.1 starting...\n");
     ReadOptions(argc, argv);
     SeedRandom();
+    ShowBrand();
 
     if (!OpenGameScreen()) {
         return 20;

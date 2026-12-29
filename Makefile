@@ -13,7 +13,7 @@ SRC=robovac.c
 # robovac.h) so the compiler is only ever invoked on robovac.c itself, but
 # every file below still needs to be listed here so `make` rebuilds when
 # any of them change.
-SOURCES=robovac.c robovac.h native_screen.h ilbm.c game.c ai.c render.c audio.c minigames.c network.c
+SOURCES=robovac.c robovac.h native_screen.h card_screen.h brand_show.h brand.h ilbm.c game.c ai.c render.c audio.c minigames.c network.c
 
 RELEASE_ROOT ?= release
 RELEASE_NAME ?= RoboVac-Rescue
@@ -23,7 +23,7 @@ RELEASE_DIR := $(RELEASE_ROOT)/$(RELEASE_NAME)
 # and the other takes of the music stay in the repo only.
 TILES = airobot1.iff airobot2.iff airobot3.iff airobot4.iff airobot5.iff \
         airobot6.iff airobot7.iff robotvac-tiles.iff robovac-title.iff \
-        world-tile.iff robopal2.pal
+        world-tile.iff robopal2.pal boingball.dat
 SAMPLES_GAME = boltfire.8svx countdown.8svx getready.8svx go.8svx \
                hoover-go-loop-low.8svx mainmusic-lo.8svx RoboVacRescueMenuLow.8svx
 SAMPLES = $(SAMPLES_GAME) RoboVacRescueMenu.8svx RoboVacRescueMenuShort.8svx
